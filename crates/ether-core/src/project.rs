@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::paths::{exe_dir, format_bytes, read_text_strip_bom, write_text_atomic};
 use crate::session::AssistantState;
+use crate::strings;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveFileInfo {
@@ -82,16 +83,17 @@ impl ProjectService {
         let Some(resolved) = self.resolve_path(file_path) else {
             return ProjectFileResult {
                 ok: false,
-                message: "Đường dẫn tệp trống.".to_string(),
+                message: strings::core_project::EMPTY_FILE_PATH.to_string(),
                 ..Default::default()
             };
         };
 
         if !resolved.exists() {
+            let p_str = resolved.display().to_string();
             return ProjectFileResult {
                 ok: false,
                 path: resolved.clone(),
-                message: format!("File không tồn tại tại: {}", resolved.display()),
+                message: strings::fmt(strings::core_project::FILE_NOT_FOUND, &[("path", &p_str)]),
                 ..Default::default()
             };
         }
@@ -181,7 +183,7 @@ impl ProjectService {
         let Some(mut resolved) = self.resolve_path(file_path) else {
             return ProjectFileResult {
                 ok: false,
-                message: "Đường dẫn lưu trống.".to_string(),
+                message: strings::core_project::EMPTY_SAVE_PATH.to_string(),
                 ..Default::default()
             };
         };
@@ -288,7 +290,7 @@ impl ProjectService {
         if trimmed.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Tên tệp mới không được để trống.",
+                strings::core_project::RENAME_EMPTY,
             ));
         }
         let parent = old_path.parent().unwrap_or(&self.saves_dir);
@@ -300,7 +302,7 @@ impl ProjectService {
         {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "Tệp đích đã tồn tại.",
+                strings::core_project::RENAME_EXISTS,
             ));
         }
         fs::rename(old_path, &new_path)?;

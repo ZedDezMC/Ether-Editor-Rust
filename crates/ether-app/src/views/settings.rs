@@ -2,6 +2,7 @@ use iced::widget::{button, column, container, pick_list, row, scrollable, space,
 use iced::{Alignment, Element, Fill, Length};
 
 use ether_core::settings::AppSettingsConfig;
+use ether_core::strings::{self, common as sc, settings as ss};
 use ether_core::theme::AppTheme;
 use ether_core::updater::ReleaseCheckResult;
 
@@ -52,7 +53,7 @@ const FONT_FAMILIES: &[&str] = &[
 const FONT_SIZES: &[&str] = &[
     "12",
     "13",
-    "14 (Mặc định)",
+    ss::OPT_FONT_SIZE_DEFAULT,
     "15",
     "16",
     "18",
@@ -65,30 +66,30 @@ const LINE_HEIGHTS: &[&str] = &[
     "1.3",
     "1.4",
     "1.5",
-    "1.6 (Mặc định)",
+    ss::OPT_LINE_HEIGHT_DEFAULT,
     "1.8",
 ];
 
 const UPDATE_INTERVALS: &[&str] = &[
-    "20 phút",
-    "30 phút (Mặc định)",
-    "60 phút (1 giờ)",
-    "90 phút (1.5 giờ)",
-    "120 phút (2 giờ)",
+    ss::OPT_UPDATE_20M,
+    ss::OPT_UPDATE_30M_DEFAULT,
+    ss::OPT_UPDATE_60M,
+    ss::OPT_UPDATE_90M,
+    ss::OPT_UPDATE_120M,
 ];
 
 const AUTO_SAVE_INTERVALS: &[&str] = &[
-    "5 phút (Mặc định)",
-    "10 phút",
-    "15 phút",
-    "25 phút",
-    "40 phút",
-    "Tắt",
+    ss::OPT_AUTOSAVE_5M_DEFAULT,
+    ss::OPT_AUTOSAVE_10M,
+    ss::OPT_AUTOSAVE_15M,
+    ss::OPT_AUTOSAVE_25M,
+    ss::OPT_AUTOSAVE_40M,
+    ss::OPT_AUTOSAVE_OFF,
 ];
 
 const UI_SCALES: &[&str] = &[
     "90%",
-    "100% (Mặc định)",
+    ss::OPT_UI_SCALE_DEFAULT,
     "110%",
     "125%",
     "140%",
@@ -98,7 +99,7 @@ const UI_SCALES: &[&str] = &[
 pub fn format_ui_scale_label(scale: f32) -> String {
     let pct = (scale * 100.0).round() as i32;
     if pct == 100 {
-        "100% (Mặc định)".to_string()
+        ss::OPT_UI_SCALE_DEFAULT.to_string()
     } else {
         format!("{pct}%")
     }
@@ -124,7 +125,7 @@ pub fn view_settings_modal<'a>(
 ) -> Element<'a, SettingsMsg> {
     let header = row![
         Icon::Settings.view(19.0, p.accent),
-        text("Cài đặt ứng dụng")
+        text(ss::MODAL_TITLE)
             .font(theme::FONT_BOLD)
             .size(theme::TEXT_MODAL_TITLE)
             .color(p.text_primary),
@@ -141,7 +142,7 @@ pub fn view_settings_modal<'a>(
         button(
             row![
                 Icon::Settings.view(15.0, if tab == SettingsTab::System { p.accent } else { p.text_secondary }),
-                text("Hệ thống & Soạn thảo").font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
+                text(ss::TAB_SYSTEM).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
             ]
             .spacing(7)
             .align_y(Alignment::Center),
@@ -152,7 +153,7 @@ pub fn view_settings_modal<'a>(
         button(
             row![
                 Icon::Key.view(15.0, if tab == SettingsTab::FandomBot { p.accent } else { p.text_secondary }),
-                text("Fandom Wiki (BotPassword)").font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
+                text(ss::TAB_BOT).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
             ]
             .spacing(7)
             .align_y(Alignment::Center),
@@ -176,15 +177,15 @@ pub fn view_settings_modal<'a>(
     };
 
     let footer = row![
-        text("Tự động mã hóa BotPassword bằng Windows DPAPI khi lưu.")
+        text(ss::FOOTER_DPAPI_NOTE)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
         space::horizontal(),
-        button(text("Hủy").font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
+        button(text(sc::CANCEL).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
             .padding([8, 16])
             .on_press(SettingsMsg::Close)
             .style(theme::subtle_btn(p)),
-        button(text("Lưu thay đổi").font(theme::FONT_SEMIBOLD).size(theme::TEXT_CONTROL))
+        button(text(ss::BTN_SAVE_CHANGES).font(theme::FONT_SEMIBOLD).size(theme::TEXT_CONTROL))
             .padding([8, 18])
             .on_press(SettingsMsg::SaveAndClose)
             .style(theme::primary_btn(p)),
@@ -245,15 +246,15 @@ fn view_system_tab<'a>(
         .or_else(|| Some(cfg.clean_font_family().to_string()));
 
     let theme_label = match app_theme {
-        AppTheme::Dark => "Tối (Obsidian)",
-        AppTheme::Light => "Sáng (Alabaster)",
+        AppTheme::Dark => ss::THEME_DARK,
+        AppTheme::Light => ss::THEME_LIGHT,
     };
 
     column![
         setting_row(
             p,
-            "Giao diện & Thu phóng toàn app",
-            "Đổi chủ đề Sáng/Tối và tỷ lệ phóng to toàn bộ chữ, nút bấm (cũng có nút A-/A+ trên thanh tiêu đề).",
+            ss::ROW_APPEARANCE_TITLE,
+            ss::ROW_APPEARANCE_DESC,
             row![
                 button(
                     row![
@@ -283,8 +284,8 @@ fn view_system_tab<'a>(
         ),
         setting_row(
             p,
-            "Phông chữ trình soạn thảo",
-            "Áp dụng cho khung soạn thảo Wikitext.",
+            ss::ROW_FONT_TITLE,
+            ss::ROW_FONT_DESC,
             pick_list(fonts, sel_font, SettingsMsg::FontFamilyChanged)
                 .width(Length::Fixed(210.0))
                 .text_size(theme::TEXT_CONTROL)
@@ -292,8 +293,8 @@ fn view_system_tab<'a>(
         ),
         setting_row(
             p,
-            "Cỡ chữ & Giãn dòng soạn thảo",
-            "Cỡ chữ hiển thị và tỷ lệ chiều cao dòng.",
+            ss::ROW_FONT_SIZE_TITLE,
+            ss::ROW_FONT_SIZE_DESC,
             row![
                 pick_list(sizes, Some(cfg.font_size.clone()), SettingsMsg::FontSizeChanged)
                     .width(Length::Fixed(145.0))
@@ -308,8 +309,8 @@ fn view_system_tab<'a>(
         container(space::vertical().height(1)).width(Fill).style(theme::divider_style(p)),
         setting_row(
             p,
-            "Tự động lưu phiên làm việc",
-            "Lưu tự động các tab đang mở vào tabs_session.json.",
+            ss::ROW_AUTOSAVE_TITLE,
+            ss::ROW_AUTOSAVE_DESC,
             row![
                 pick_list(
                     save_intervals,
@@ -319,7 +320,7 @@ fn view_system_tab<'a>(
                 .width(Length::Fixed(170.0))
                 .text_size(theme::TEXT_CONTROL),
                 toggler(cfg.auto_save_on_type)
-                    .label("Lưu khi gõ")
+                    .label(ss::TOGGLE_SAVE_ON_TYPE)
                     .on_toggle(SettingsMsg::AutoSaveOnTypeToggled)
                     .size(20)
                     .text_size(theme::TEXT_CONTROL),
@@ -330,8 +331,8 @@ fn view_system_tab<'a>(
         ),
         setting_row(
             p,
-            "Quét hoạt động Wiki VI gần đây",
-            "Tự động cập nhật danh sách Recent Changes định kỳ.",
+            ss::ROW_RECENT_TITLE,
+            ss::ROW_RECENT_DESC,
             row![
                 toggler(cfg.auto_scan_recent)
                     .on_toggle(SettingsMsg::AutoScanToggled)
@@ -350,8 +351,8 @@ fn view_system_tab<'a>(
         ),
         setting_row(
             p,
-            "Discord Rich Presence",
-            "Hiển thị trạng thái dịch bài viết lên hồ sơ Discord Desktop (tự nhận AFK sau 5 phút).",
+            ss::ROW_DISCORD_TITLE,
+            ss::ROW_DISCORD_DESC,
             toggler(cfg.enable_discord_rpc)
                 .on_toggle(SettingsMsg::DiscordRpcToggled)
                 .size(20)
@@ -371,9 +372,9 @@ fn view_updater_section<'a>(
     result: Option<&'a Result<ReleaseCheckResult, String>>,
 ) -> Element<'a, SettingsMsg> {
     let check_label = if checking {
-        "Đang kiểm tra..."
+        ss::BTN_CHECKING_UPDATE
     } else {
-        "Kiểm tra cập nhật"
+        ss::BTN_CHECK_UPDATE
     };
 
     let controls = row![
@@ -391,7 +392,7 @@ fn view_updater_section<'a>(
         button(
             row![
                 Icon::ExternalLink.view(15.0, p.text_secondary),
-                text("GitHub").font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
+                text(ss::BTN_GITHUB).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
             ]
             .spacing(5)
             .align_y(Alignment::Center),
@@ -403,12 +404,26 @@ fn view_updater_section<'a>(
     .spacing(6)
     .align_y(Alignment::Center);
 
-    let mut section = column![setting_row(
-        p,
-        "Cập nhật ứng dụng",
-        concat!("Phiên bản v", env!("CARGO_PKG_VERSION"), " · Tự cập nhật gói .zip thuần Rust (không cần .bat/WinRAR)."),
-        controls.into(),
-    )]
+    let updater_desc = strings::fmt(
+        ss::ROW_UPDATER_DESC,
+        &[("version", env!("CARGO_PKG_VERSION"))],
+    );
+    let mut section = column![row![
+        column![
+            text(ss::ROW_UPDATER_TITLE)
+                .font(theme::FONT_SEMIBOLD)
+                .size(theme::TEXT_BODY)
+                .color(p.text_primary),
+            text(updater_desc)
+                .size(theme::TEXT_META)
+                .color(p.text_secondary),
+        ]
+        .spacing(3)
+        .width(Fill),
+        controls,
+    ]
+    .spacing(16)
+    .align_y(Alignment::Center)]
     .spacing(8);
 
     if let Some(res) = result {
@@ -416,12 +431,12 @@ fn view_updater_section<'a>(
             Ok(info) => {
                 if info.has_newer {
                     let mut banner_row = row![
-                        Icon::Download.view(14.0, p.accent),
-                        text(format!(
-                            "Có bản mới {} (hiện tại v{})",
-                            info.latest_tag, info.current_version
+                        Icon::Download.view(15.0, p.accent),
+                        text(strings::fmt(
+                            ss::UPDATE_AVAILABLE,
+                            &[("latest", &info.latest_tag), ("current", &info.current_version)],
                         ))
-                        .size(12)
+                        .size(theme::TEXT_META)
                         .color(p.accent)
                         .width(Fill),
                     ]
@@ -430,34 +445,44 @@ fn view_updater_section<'a>(
 
                     if info.zip_download_url.is_some() {
                         banner_row = banner_row.push(
-                            button(text(if applying { "Đang tải & giải nén..." } else { "Tải & Cập nhật (.zip)" }).size(11))
-                                .padding([5, 10])
-                                .on_press_maybe((!applying).then_some(SettingsMsg::ApplyAppUpdate))
-                                .style(theme::primary_btn(p)),
+                            button(
+                                text(if applying {
+                                    ss::BTN_APPLYING_ZIP
+                                } else {
+                                    ss::BTN_APPLY_ZIP
+                                })
+                                .font(theme::FONT_MEDIUM)
+                                .size(theme::TEXT_META),
+                            )
+                            .padding([6, 12])
+                            .on_press_maybe((!applying).then_some(SettingsMsg::ApplyAppUpdate))
+                            .style(theme::primary_btn(p)),
                         );
                     }
                     section = section.push(
                         container(banner_row)
-                            .padding([8, 12])
+                            .padding([9, 13])
                             .width(Fill)
                             .style(theme::pill_badge_style(p.accent_soft, p.accent, p.accent)),
                     );
                 } else {
+                    let latest = if info.latest_tag.is_empty() {
+                        "v2.0.0"
+                    } else {
+                        &info.latest_tag
+                    };
                     section = section.push(
                         container(
                             row![
-                                Icon::Check.view(14.0, p.success),
-                                text(format!(
-                                    "Bạn đang dùng phiên bản mới nhất (mới nhất trên GitHub: {}).",
-                                    if info.latest_tag.is_empty() { "v2.0.0" } else { &info.latest_tag }
-                                ))
-                                .size(12)
-                                .color(p.success),
+                                Icon::Check.view(15.0, p.success),
+                                text(strings::fmt(ss::UPDATE_UP_TO_DATE, &[("latest", latest)]))
+                                    .size(theme::TEXT_META)
+                                    .color(p.success),
                             ]
                             .spacing(8)
                             .align_y(Alignment::Center),
                         )
-                        .padding([8, 12])
+                        .padding([9, 13])
                         .width(Fill)
                         .style(theme::pill_badge_style(p.success_soft, p.success, p.success)),
                     );
@@ -467,13 +492,13 @@ fn view_updater_section<'a>(
                 section = section.push(
                     container(
                         row![
-                            Icon::Alert.view(14.0, p.warning),
-                            text(err.as_str()).size(12).color(p.warning),
+                            Icon::Alert.view(15.0, p.warning),
+                            text(err.as_str()).size(theme::TEXT_META).color(p.warning),
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
                     )
-                    .padding([8, 12])
+                    .padding([9, 13])
                     .width(Fill)
                     .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning)),
                 );
@@ -481,8 +506,6 @@ fn view_updater_section<'a>(
         }
     }
 
-    // Rebind controls check already moved into setting_row above; return section.
-    let _ = ();
     section.into()
 }
 
@@ -499,29 +522,31 @@ fn view_bot_tab<'a>(
     };
 
     let mut col = column![
-        text("Dùng tài khoản Special:BotPasswords của Fandom để đăng bài trực tiếp lên Wiki VI với cơ chế chống ghi đè xung đột.")
-            .size(12)
+        text(ss::BOT_INTRO)
+            .size(theme::TEXT_CONTROL)
             .color(p.text_secondary),
         column![
-            text("Tên tài khoản Bot (Username@BotName)")
-                .size(12)
+            text(ss::BOT_USER_LABEL)
+                .font(theme::FONT_MEDIUM)
+                .size(theme::TEXT_META)
                 .color(p.text_secondary),
-            text_input("VD: TenWiki@EtherBot", &cfg.bot_user)
+            text_input(ss::BOT_USER_PLACEHOLDER, &cfg.bot_user)
                 .on_input(SettingsMsg::BotUserChanged)
-                .padding([9, 11])
-                .size(13)
+                .padding([9, 12])
+                .size(theme::TEXT_BODY)
                 .style(theme::input_style(p)),
         ]
         .spacing(6),
         column![
-            text("Mật khẩu BotPassword (được mã hóa Windows DPAPI)")
-                .size(12)
+            text(ss::BOT_PASS_LABEL)
+                .font(theme::FONT_MEDIUM)
+                .size(theme::TEXT_META)
                 .color(p.text_secondary),
-            text_input("Nhập mật khẩu BotPassword...", &cfg.bot_password)
+            text_input(ss::BOT_PASS_PLACEHOLDER, &cfg.bot_password)
                 .secure(true)
                 .on_input(SettingsMsg::BotPasswordChanged)
-                .padding([9, 11])
-                .size(13)
+                .padding([9, 12])
+                .size(theme::TEXT_BODY)
                 .style(theme::input_style(p)),
         ]
         .spacing(6),
@@ -532,32 +557,32 @@ fn view_bot_tab<'a>(
         col = col.push(
             container(
                 row![
-                    Icon::Alert.view(14.0, p.warning),
-                    text(err).size(12).color(p.warning),
+                    Icon::Alert.view(15.0, p.warning),
+                    text(err).size(theme::TEXT_META).color(p.warning),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
             )
-            .padding([8, 12])
+            .padding([9, 13])
             .width(Fill)
             .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning)),
         );
     }
 
     let verify_label = if bot_verifying {
-        "Đang kiểm tra kết nối Fandom..."
+        ss::BTN_VERIFYING_BOT
     } else {
-        "Kiểm tra kết nối Bot"
+        ss::BTN_VERIFY_BOT
     };
     let mut verify_btn = button(
         row![
-            Icon::Key.view(14.0, p.text_primary),
-            text(verify_label).size(13),
+            Icon::Key.view(15.0, p.text_primary),
+            text(verify_label).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     )
-    .padding([8, 14])
+    .padding([9, 15])
     .style(theme::subtle_btn(p));
     if !bot_verifying {
         verify_btn = verify_btn.on_press(SettingsMsg::VerifyBotPassword);

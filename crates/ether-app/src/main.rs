@@ -45,6 +45,10 @@ use ether_core::project::{ProjectService, StorageStats};
 use ether_core::rules::AssistantRuleService;
 use ether_core::session::{AssistantState, LookupFlag, TabSessionContainer, preview_cache_key};
 use ether_core::settings::AppSettingsConfig;
+use ether_core::strings::{
+    self, app as sa, assistant as sas, common as sc, confirm as scf, core_discord as sd,
+    home as sh, shortcuts as ssk, toast as stt, translate as st,
+};
 use ether_core::theme::{AppTheme, ThemeStore};
 use ether_core::updater::{
     DEFAULT_GITHUB_REPO, RELEASES_FALLBACK_URL, ReleaseCheckResult, check_latest_release,
@@ -94,13 +98,13 @@ pub fn main() -> iced::Result {
         .font(FONT_GSC_BOLD)
         .default_font(theme::FONT_UI)
         .title(|app: &EtherApp| match app.screen {
-            Screen::Home => "Ether Editor — Trang chủ".to_string(),
+            Screen::Home => sa::TITLE_HOME.to_string(),
             Screen::Translate => {
                 let tab_title = app
                     .active_tab()
                     .map(|t| t.title.as_str())
-                    .unwrap_or("Dịch thuật");
-                format!("Ether Editor — {tab_title}")
+                    .unwrap_or(sa::DEFAULT_TAB_TITLE);
+                strings::fmt(sa::TITLE_TRANSLATE, &[("tab", tab_title)])
             }
         })
         .theme(|app: &EtherApp| theme::iced_theme(app.app_theme))
@@ -465,7 +469,7 @@ impl EtherApp {
             replace_query: String::new(),
             find_case_sensitive: false,
             publish_modal_open: false,
-            publish_summary: "Xuất bản bởi Ether Editor".to_string(),
+            publish_summary: st::PUBLISH_SUMMARY_DEFAULT.to_string(),
             publish_checking: false,
             publish_page_check: None,
             publishing: false,
@@ -583,13 +587,13 @@ impl EtherApp {
                 let (game, title) = self
                     .active_tab()
                     .map(|t| (t.game.clone(), t.title.clone()))
-                    .unwrap_or_else(|| ("hsr".into(), "Chưa tiêu đề".into()));
+                    .unwrap_or_else(|| ("hsr".into(), sa::UNTITLED_SHORT.into()));
                 let mode = if self.assistant_mode != AssistantViewMode::Off {
-                    Some("Đang dùng Trợ lý dịch")
+                    Some(sd::MODE_ASSISTANT)
                 } else if self.preview_mode != PreviewMode::EditorOnly {
-                    Some("Đang xem trước")
+                    Some(sd::MODE_PREVIEWING)
                 } else {
-                    Some("Đang soạn thảo")
+                    Some(sd::MODE_EDITING)
                 };
                 self.discord
                     .set_translating_presence(&game, Some(&title), mode, is_idle);
@@ -720,7 +724,7 @@ impl EtherApp {
         let before = tab.content.text();
         let after = transform(&before, &scan_snapshot);
         if after == before {
-            self.toast = Some((false, format!("Chưa có thay đổi nào để áp dụng cho {label}.")));
+            self.toast = Some((false, strings::fmt(stt::ASSISTANT_NO_CHANGES, &[("label", label)])));
             return;
         }
         tab.push_undo_snapshot(before.clone());
@@ -798,7 +802,7 @@ impl EtherApp {
         tab.preview_html = None;
         self.rescan_active_tab_assistant();
         self.save_session();
-        self.toast = Some((true, format!("Đã áp dụng {label} vào trình soạn thảo.")));
+        self.toast = Some((true, strings::fmt(stt::ASSISTANT_APPLIED, &[("label", label)])));
     }
 
     fn revert_assistant_block(&mut self, block: &str, label: &str) {
@@ -826,7 +830,7 @@ impl EtherApp {
             tab.preview_html = None;
             self.rescan_active_tab_assistant();
             self.save_session();
-            self.toast = Some((true, format!("Đã hoàn tác {label}.")));
+            self.toast = Some((true, strings::fmt(stt::ASSISTANT_REVERTED, &[("label", label)])));
         }
     }
 
@@ -919,7 +923,7 @@ impl EtherApp {
 
         if wikitext.trim().is_empty() {
             if let Some(t) = self.active_tab_mut() {
-                t.preview_html = Some("<p style='opacity:.65'>Trình soạn thảo đang trống.</p>".into());
+                t.preview_html = Some(st::PREVIEW_EMPTY_HTML.into());
             }
             self.preview_error = None;
             return self.sync_preview_task();
@@ -977,7 +981,7 @@ impl EtherApp {
         };
         let clean_title = extract_title_from_url_or_input(&tab.title_en);
         if clean_title.is_empty() {
-            self.toast = Some((false, "Vui lòng nhập tiêu đề bài viết EN hoặc dán URL Fandom.".into()));
+            self.toast = Some((false, stt::NEED_EN_TITLE.into()));
             return Task::none();
         }
         tab.title_en = clean_title.clone();
@@ -1024,9 +1028,9 @@ impl EtherApp {
         self.recent_files = hist.merged_recent_files(&proj);
 
         let defs: [(&'static str, &'static str, &'static str, &'static str, u64); 3] = [
-            ("genshin", "Genshin Impact", "GI", "genshin.png", self.storage.gi_json_bytes),
-            ("hsr", "Honkai: Star Rail", "HSR", "hsr.png", self.storage.hsr_json_bytes),
-            ("zzz", "Zenless Zone Zero", "ZZZ", "zzz.png", self.storage.zzz_json_bytes),
+            ("genshin", sc::GAME_GENSHIN_FULL, sc::GAME_GI_BADGE, "genshin.png", self.storage.gi_json_bytes),
+            ("hsr", sc::GAME_HSR_FULL, sc::GAME_HSR_SHORT, "hsr.png", self.storage.hsr_json_bytes),
+            ("zzz", sc::GAME_ZZZ_FULL, sc::GAME_ZZZ_SHORT, "zzz.png", self.storage.zzz_json_bytes),
         ];
 
         let mut next_games = Vec::with_capacity(3);
@@ -1408,7 +1412,7 @@ impl EtherApp {
                         .and_then(|r| r.as_ref().ok())
                         .and_then(|info| info.zip_download_url.clone());
                     let Some(url) = zip_url else {
-                        self.toast = Some((false, "Không có gói .zip trong bản phát hành GitHub này.".into()));
+                        self.toast = Some((false, stt::NO_ZIP_ASSET.into()));
                         return Task::none();
                     };
                     self.applying_app_update = true;
@@ -1440,11 +1444,11 @@ impl EtherApp {
                     self.discord.set_enabled(self.settings.enable_discord_rpc);
                     match self.settings.save_to_dir(&self.app_dir) {
                         Ok(()) => {
-                            self.toast =
-                                Some((true, "Đã lưu cài đặt (BotPassword đã mã hóa DPAPI).".into()));
+                            self.toast = Some((true, stt::SETTINGS_SAVED.into()));
                         }
                         Err(e) => {
-                            self.toast = Some((false, format!("Không thể lưu cài đặt: {e}")));
+                            let es = e.to_string();
+                            self.toast = Some((false, strings::fmt(stt::SETTINGS_SAVE_FAILED, &[("err", &es)])));
                         }
                     }
                     self.settings_open = false;
@@ -1467,7 +1471,7 @@ impl EtherApp {
                     if info.has_newer {
                         self.toast = Some((
                             true,
-                            format!("Phát hiện phiên bản mới {} trên GitHub Releases.", info.latest_tag),
+                            strings::fmt(stt::NEW_RELEASE_FOUND, &[("tag", &info.latest_tag)]),
                         ));
                     }
                 }
@@ -1478,9 +1482,10 @@ impl EtherApp {
                 self.applying_app_update = false;
                 match res {
                     Ok(n) => {
+                        let ns = n.to_string();
                         self.toast = Some((
                             true,
-                            format!("Đã giải nén cập nhật ({n} tệp). Hãy khởi động lại ứng dụng để dùng bản mới."),
+                            strings::fmt(stt::UPDATE_EXTRACTED, &[("count", &ns)]),
                         ));
                     }
                     Err(e) => {
@@ -1507,7 +1512,7 @@ impl EtherApp {
                     if let Some(card) = self.games.iter_mut().find(|g| g.game_id == gid) {
                         card.downloading = true;
                         card.progress_pct = 2;
-                        card.progress_msg = "Đang kết nối kho TextMap...".into();
+                        card.progress_msg = sh::DOWNLOADING_CONNECTING.into();
                     }
                     let root = self.project_root.clone();
                     let gid_clone = gid.clone();
@@ -1525,7 +1530,7 @@ impl EtherApp {
                         flag.store(true, Ordering::Relaxed);
                     }
                     if let Some(card) = self.games.iter_mut().find(|g| g.game_id == gid) {
-                        card.progress_msg = "Đang hủy...".into();
+                        card.progress_msg = sh::DOWNLOADING_CANCELLING.into();
                     }
                     Task::none()
                 }
@@ -1627,7 +1632,10 @@ impl EtherApp {
                                 .path
                                 .file_name()
                                 .map(|s| s.to_string_lossy().to_string())
-                                .unwrap_or_else(|| format!("Tệp-{id}"));
+                                .unwrap_or_else(|| {
+                                    let id_s = id.to_string();
+                                    strings::fmt(sa::UNTITLED_FILE_PREFIX, &[("id", &id_s)])
+                                });
                             let body = if !res.target.is_empty() {
                                 res.target.clone()
                             } else {
@@ -1685,10 +1693,17 @@ impl EtherApp {
                                     &ext,
                                 );
                                 self.refresh_local_disk_state();
-                                self.toast = Some((true, format!("Đã đổi tên thành {new_name}")));
+                                self.toast = Some((
+                                    true,
+                                    strings::fmt(stt::FILE_RENAMED, &[("name", &new_name)]),
+                                ));
                             }
                             Err(e) => {
-                                self.toast = Some((false, format!("Đổi tên thất bại: {e}")));
+                                let es = e.to_string();
+                                self.toast = Some((
+                                    false,
+                                    strings::fmt(stt::FILE_RENAME_FAILED, &[("err", &es)]),
+                                ));
                             }
                         }
                     }
@@ -1720,15 +1735,17 @@ impl EtherApp {
                 self.checking_updates = false;
                 self.refresh_local_disk_state();
                 if found.is_empty() {
-                    self.toast =
-                        Some((false, "Không thể kiểm tra commit mới từ Dimbreath Git.".into()));
+                    self.toast = Some((false, stt::GIT_CHECK_FAILED.into()));
                 } else {
                     let summary = found
                         .into_iter()
                         .map(|(g, v)| format!("{}: {v}", g.to_uppercase()))
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    self.toast = Some((true, format!("Phiên bản Git mới nhất: {summary}")));
+                    self.toast = Some((
+                        true,
+                        strings::fmt(stt::GIT_VERSIONS_SUMMARY, &[("summary", &summary)]),
+                    ));
                 }
                 Task::none()
             }
@@ -1748,9 +1765,11 @@ impl EtherApp {
                 }
                 match res {
                     Ok(count) => {
+                        let cnt = count.to_string();
+                        let gup = gid.to_uppercase();
                         self.toast = Some((
                             true,
-                            format!("Đã nhập xong {count} mục cho {}.", gid.to_uppercase()),
+                            strings::fmt(stt::GAME_IMPORTED, &[("count", &cnt), ("game", &gup)]),
                         ));
                     }
                     Err(e) => {
@@ -1795,7 +1814,10 @@ impl EtherApp {
                             tab.preview_html = None;
                         }
                         self.save_session();
-                        self.toast = Some((true, format!("Đã tải mã nguồn EN: {title_en}")));
+                        self.toast = Some((
+                            true,
+                            strings::fmt(stt::EN_FETCHED, &[("title", &title_en)]),
+                        ));
                         if self.preview_mode != PreviewMode::EditorOnly {
                             return self.refresh_preview_task();
                         }
@@ -1817,13 +1839,19 @@ impl EtherApp {
                             }
                             self.toast = Some((
                                 false,
-                                format!("Không tìm thấy \"{title_en}\", tự chuyển sang \"{next_title}\"..."),
+                                strings::fmt(
+                                    stt::EN_MISSING_SKIP,
+                                    &[("title", &title_en), ("next", &next_title)],
+                                ),
                             ));
                             return self.fetch_en_for_active_tab();
                         }
                         self.toast = Some((
                             false,
-                            format!("Không tìm thấy bài viết \"{title_en}\" trên Wiki EN ({game})."),
+                            strings::fmt(
+                                stt::EN_NOT_FOUND,
+                                &[("title", &title_en), ("game", &game)],
+                            ),
                         ));
                         Task::none()
                     }
@@ -1934,9 +1962,10 @@ impl EtherApp {
                             let _ = db.delete_game_data(&gid);
                             dl.delete_game_files(&gid);
                             self.refresh_local_disk_state();
+                            let gup = gid.to_uppercase();
                             self.toast = Some((
                                 true,
-                                format!("Đã xóa dữ liệu ngoại tuyến của {}.", gid.to_uppercase()),
+                                strings::fmt(stt::GAME_DELETED, &[("game", &gup)]),
                             ));
                         }
                         ConfirmAction::DeleteFile { path, name } => {
@@ -1945,7 +1974,10 @@ impl EtherApp {
                             let _ = proj.delete_file(std::path::Path::new(&path));
                             let _ = hist.remove_entry(&path);
                             self.refresh_local_disk_state();
-                            self.toast = Some((true, format!("Đã xóa tệp {name}.")));
+                            self.toast = Some((
+                                true,
+                                strings::fmt(stt::FILE_DELETED, &[("name", &name)]),
+                            ));
                         }
                     }
                 }
@@ -2045,7 +2077,7 @@ impl EtherApp {
                 if let Some(tab) = self.active_tab_mut() {
                     tab.title_vi = title.clone();
                 }
-                self.toast = Some((true, format!("Đã điền tiêu đề VI: {title}")));
+                self.toast = Some((true, strings::fmt(stt::VI_TITLE_FILLED, &[("title", &title)])));
                 Task::none()
             }
 
@@ -2077,7 +2109,8 @@ impl EtherApp {
                     self.queue_index = 0;
                 }
                 self.save_session();
-                self.toast = Some((true, format!("Đã thêm {added} bài vào hàng đợi.")));
+                let added_s = added.to_string();
+                self.toast = Some((true, strings::fmt(stt::QUEUE_ADDED, &[("count", &added_s)])));
                 Task::none()
             }
             TranslateMsg::ClearQueue => {
@@ -2197,9 +2230,9 @@ impl EtherApp {
                     let _ = hist.add_entry(&game, &saved_path, &saved_name, "JSON");
                     self.save_session();
                     self.refresh_local_disk_state();
-                    self.toast = Some((true, format!("Đã lưu bài viết: {saved_name}")));
+                    self.toast = Some((true, strings::fmt(stt::FILE_SAVED, &[("name", &saved_name)])));
                 } else {
-                    self.toast = Some((false, format!("Lưu thất bại: {}", res.message)));
+                    self.toast = Some((false, strings::fmt(stt::FILE_SAVE_FAILED, &[("err", &res.message)])));
                 }
                 Task::none()
             }
@@ -2316,7 +2349,8 @@ impl EtherApp {
                     }
                 }
                 if replaced_count > 0 {
-                    self.toast = Some((true, format!("Đã thay thế {replaced_count} vị trí.")));
+                    let rc_s = replaced_count.to_string();
+                    self.toast = Some((true, strings::fmt(stt::REPLACED_COUNT, &[("count", &rc_s)])));
                 }
                 Task::none()
             }
@@ -2360,9 +2394,10 @@ impl EtherApp {
             TranslateMsg::RefreshPreview => self.refresh_preview_task(),
             TranslateMsg::OpenPreviewInBrowser => {
                 if let Some(tab) = self.active_tab() {
-                    let body = tab.preview_html.as_deref().unwrap_or(
-                        "<p>Chưa tải HTML từ Fandom. Nhấn Làm mới (Ctrl+Shift+P) trong ứng dụng trước.</p>",
-                    );
+                    let body = tab
+                        .preview_html
+                        .as_deref()
+                        .unwrap_or(st::PREVIEW_BROWSER_EMPTY_HTML);
                     let title = if !tab.title_vi.trim().is_empty() {
                         tab.title_vi.as_str()
                     } else {
@@ -2371,10 +2406,11 @@ impl EtherApp {
                     let full = build_fandom_preview_html(body, title, &tab.game, self.app_theme);
                     match open_html_in_browser_fallback(&full) {
                         Ok(_) => {
-                            self.toast = Some((true, "Đã mở bản xem trước trên trình duyệt mặc định.".into()));
+                            self.toast = Some((true, stt::PREVIEW_OPENED_BROWSER.into()));
                         }
                         Err(e) => {
-                            self.toast = Some((false, format!("Không thể mở trình duyệt: {e}")));
+                            let es = e.to_string();
+                            self.toast = Some((false, strings::fmt(stt::PREVIEW_BROWSER_FAILED, &[("err", &es)])));
                         }
                     }
                 }
@@ -2478,7 +2514,7 @@ impl EtherApp {
             AssistantMsg::Rescan => {
                 self.sync_scan_to_tab_state();
                 self.rescan_active_tab_assistant();
-                self.toast = Some((true, "Đã quét lại toàn bộ mã nguồn Wikitext.".into()));
+                self.toast = Some((true, stt::ASSISTANT_RESCANNED.into()));
                 Task::none()
             }
             AssistantMsg::ToggleDrawer => {
@@ -2589,77 +2625,77 @@ impl EtherApp {
                 Task::none()
             }
             AssistantMsg::ApplyWikilinks => {
-                self.apply_assistant_block("wikilink", "Wikilinks", |wt, s| {
+                self.apply_assistant_block("wikilink", sas::LABEL_WIKILINKS, |wt, s| {
                     apply_wikilinks(wt, &s.wikilinks)
                 });
                 Task::none()
             }
             AssistantMsg::RevertWikilinks => {
-                self.revert_assistant_block("wikilink", "Wikilinks");
+                self.revert_assistant_block("wikilink", sas::LABEL_WIKILINKS);
                 Task::none()
             }
             AssistantMsg::ApplyInfobox => {
-                self.apply_assistant_block("infobox", "Infobox", |wt, s| {
+                self.apply_assistant_block("infobox", sas::LABEL_INFOBOX, |wt, s| {
                     apply_infobox(wt, &s.infobox)
                 });
                 Task::none()
             }
             AssistantMsg::RevertInfobox => {
-                self.revert_assistant_block("infobox", "Infobox");
+                self.revert_assistant_block("infobox", sas::LABEL_INFOBOX);
                 Task::none()
             }
             AssistantMsg::ApplyTemplates => {
-                self.apply_assistant_block("template", "Bản mẫu Templates", |wt, s| {
+                self.apply_assistant_block("template", sas::LABEL_TEMPLATES, |wt, s| {
                     apply_templates(wt, &s.templates)
                 });
                 Task::none()
             }
             AssistantMsg::RevertTemplates => {
-                self.revert_assistant_block("template", "Bản mẫu Templates");
+                self.revert_assistant_block("template", sas::LABEL_TEMPLATES);
                 Task::none()
             }
             AssistantMsg::ApplyAutoRules => {
-                self.apply_assistant_block("auto", "Quy tắc tự động", |wt, s| {
+                self.apply_assistant_block("auto", sas::LABEL_AUTO_RULES, |wt, s| {
                     apply_auto_rules(wt, &s.auto_rules)
                 });
                 Task::none()
             }
             AssistantMsg::RevertAutoRules => {
-                self.revert_assistant_block("auto", "Quy tắc tự động");
+                self.revert_assistant_block("auto", sas::LABEL_AUTO_RULES);
                 Task::none()
             }
             AssistantMsg::ApplyInterwiki => {
-                self.apply_assistant_block("interwiki", "Interwiki", |wt, s| {
+                self.apply_assistant_block("interwiki", sas::LABEL_INTERWIKI, |wt, s| {
                     apply_interwiki(wt, &s.interwiki)
                 });
                 Task::none()
             }
             AssistantMsg::RevertInterwiki => {
-                self.revert_assistant_block("interwiki", "Interwiki");
+                self.revert_assistant_block("interwiki", sas::LABEL_INTERWIKI);
                 Task::none()
             }
             AssistantMsg::ApplyRefs => {
-                self.apply_assistant_block("ref", "Chú thích <ref>", |wt, s| {
+                self.apply_assistant_block("ref", sas::LABEL_REFS, |wt, s| {
                     apply_refs(wt, &s.refs)
                 });
                 Task::none()
             }
             AssistantMsg::RevertRefs => {
-                self.revert_assistant_block("ref", "Chú thích <ref>");
+                self.revert_assistant_block("ref", sas::LABEL_REFS);
                 Task::none()
             }
             AssistantMsg::ApplyProse => {
-                self.apply_assistant_block("prose", "Văn bản thường (Prose)", |wt, s| {
+                self.apply_assistant_block("prose", sas::LABEL_PROSE, |wt, s| {
                     apply_prose(wt, &s.prose)
                 });
                 Task::none()
             }
             AssistantMsg::RevertProse => {
-                self.revert_assistant_block("prose", "Văn bản thường (Prose)");
+                self.revert_assistant_block("prose", sas::LABEL_PROSE);
                 Task::none()
             }
             AssistantMsg::ApplyAll => {
-                self.apply_assistant_block("global", "toàn bộ Trợ lý dịch", |wt, s| {
+                self.apply_assistant_block("global", sas::LABEL_ALL, |wt, s| {
                     let t1 = apply_wikilinks(wt, &s.wikilinks);
                     let t2 = apply_infobox(&t1, &s.infobox);
                     let t3 = apply_templates(&t2, &s.templates);
@@ -2671,7 +2707,7 @@ impl EtherApp {
                 Task::none()
             }
             AssistantMsg::RevertAll => {
-                self.revert_assistant_block("global", "toàn bộ Trợ lý dịch");
+                self.revert_assistant_block("global", sas::LABEL_ALL);
                 Task::none()
             }
             AssistantMsg::StartDragPill { en, vi } => {
@@ -2816,7 +2852,8 @@ impl EtherApp {
                 Task::none()
             }
             LookupMsg::CopyText(txt) => {
-                self.toast = Some((true, format!("Đã sao chép: {}", txt.chars().take(60).collect::<String>())));
+                let preview: String = txt.chars().take(60).collect();
+                self.toast = Some((true, strings::fmt(stt::COPIED_TEXT, &[("preview", &preview)])));
                 iced::clipboard::write(txt)
             }
             LookupMsg::PinDbToGlossary { en, vi } => {
@@ -2831,11 +2868,18 @@ impl EtherApp {
                         self.refresh_glossary_list();
                         self.toast = Some((
                             true,
-                            format!("Đã ghim vào Từ điển ưu tiên ({cat}): {en} → {vi}"),
+                            strings::fmt(
+                                stt::GLOSSARY_PINNED,
+                                &[("cat", &cat), ("en", &en), ("vi", &vi)],
+                            ),
                         ));
                     }
                     Err(e) => {
-                        self.toast = Some((false, format!("Không thể lưu từ điển: {e}")));
+                        let es = e.to_string();
+                        self.toast = Some((
+                            false,
+                            strings::fmt(stt::GLOSSARY_SAVE_FAILED, &[("err", &es)]),
+                        ));
                     }
                 }
                 Task::none()
@@ -2975,7 +3019,7 @@ impl EtherApp {
                 let vi = self.glossary_new_vi.trim().to_string();
                 let cat = self.glossary_new_cat.trim().to_string();
                 if en.is_empty() || vi.is_empty() {
-                    self.toast = Some((false, "Cần nhập cả thuật ngữ nguồn (EN) và bản dịch (VI).".into()));
+                    self.toast = Some((false, stt::GLOSSARY_NEED_BOTH.into()));
                     return Task::none();
                 }
                 let mut svc = GlossaryService::new(&self.project_root);
@@ -2985,10 +3029,17 @@ impl EtherApp {
                         self.glossary_new_en.clear();
                         self.glossary_new_vi.clear();
                         self.refresh_glossary_list();
-                        self.toast = Some((true, format!("Đã lưu thuật ngữ: {en} → {vi}")));
+                        self.toast = Some((
+                            true,
+                            strings::fmt(stt::GLOSSARY_SAVED, &[("en", &en), ("vi", &vi)]),
+                        ));
                     }
                     Err(e) => {
-                        self.toast = Some((false, format!("Lưu từ điển thất bại: {e}")));
+                        let es = e.to_string();
+                        self.toast = Some((
+                            false,
+                            strings::fmt(stt::GLOSSARY_SAVE_FAILED, &[("err", &es)]),
+                        ));
                     }
                 }
                 Task::none()
@@ -2999,10 +3050,17 @@ impl EtherApp {
                 match svc.save() {
                     Ok(()) => {
                         self.refresh_glossary_list();
-                        self.toast = Some((true, format!("Đã xóa \"{source}\" khỏi từ điển ưu tiên.")));
+                        self.toast = Some((
+                            true,
+                            strings::fmt(stt::GLOSSARY_REMOVED, &[("source", &source)]),
+                        ));
                     }
                     Err(e) => {
-                        self.toast = Some((false, format!("Xóa thuật ngữ thất bại: {e}")));
+                        let es = e.to_string();
+                        self.toast = Some((
+                            false,
+                            strings::fmt(stt::GLOSSARY_REMOVE_FAILED, &[("err", &es)]),
+                        ));
                     }
                 }
                 Task::none()
@@ -3023,7 +3081,7 @@ impl EtherApp {
                     self.rescan_active_tab_assistant();
                 }
                 if self.assistant_scan.prose.is_empty() {
-                    self.toast = Some((false, "Không có đoạn Prose nào trong bài để tạo Prompt gom cụm.".into()));
+                    self.toast = Some((false, stt::BULK_NO_PROSE.into()));
                     return Task::none();
                 }
                 let custom = self.bulk_prompt_template.text();
@@ -3037,12 +3095,10 @@ impl EtherApp {
                     .map(|w| (w.target.clone(), w.draft_vi.clone()))
                     .collect();
                 let prompt = build_bulk_prose_prompt(Some(&custom), &self.assistant_scan.prose, &hints);
+                let pcnt = self.assistant_scan.prose.len().to_string();
                 self.toast = Some((
                     true,
-                    format!(
-                        "Đã sao chép Bulk Prompt ({} đoạn Prose) vào clipboard!",
-                        self.assistant_scan.prose.len()
-                    ),
+                    strings::fmt(stt::BULK_PROMPT_COPIED, &[("count", &pcnt)]),
                 ));
                 iced::clipboard::write(prompt)
             }
@@ -3054,10 +3110,7 @@ impl EtherApp {
                 let raw = self.bulk_paste_output.text();
                 let parsed = parse_bulk_prose_output(&raw);
                 if parsed.is_empty() {
-                    self.toast = Some((
-                        false,
-                        "Không nhận diện được dòng đánh số [1] ..., [2] ... trong nội dung đã dán.".into(),
-                    ));
+                    self.toast = Some((false, stt::BULK_PARSE_FAILED.into()));
                     return Task::none();
                 }
                 let mut filled = 0usize;
@@ -3069,9 +3122,10 @@ impl EtherApp {
                 }
                 self.sync_scan_to_tab_state();
                 self.save_session();
+                let filled_s = filled.to_string();
                 self.toast = Some((
                     true,
-                    format!("Đã điền {filled} bản dịch vào các thẻ Prose (chuyển tab Văn bản thường để kiểm tra & Áp dụng)."),
+                    strings::fmt(stt::BULK_APPLIED, &[("count", &filled_s)]),
                 ));
                 Task::none()
             }
@@ -3271,18 +3325,18 @@ impl EtherApp {
                     let tab_title = self
                         .active_tab()
                         .map(|t| t.title.as_str())
-                        .unwrap_or("Chưa tiêu đề");
+                        .unwrap_or(sa::UNTITLED_SHORT);
                     let mode_strip = container(
                         row![
                             button(
                                 row![
-                                    Icon::Translate.view(12.0, p.text_secondary),
-                                    text("Soạn thảo").size(11),
+                                    Icon::Translate.view(14.0, p.text_secondary),
+                                    text(sas::MODE_STRIP_EDITOR).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
                                 ]
-                                .spacing(5)
+                                .spacing(6)
                                 .align_y(Alignment::Center),
                             )
-                            .padding([4, 9])
+                            .padding([6, 11])
                             .on_press(Message::SetAssistantViewMode(AssistantViewMode::Off))
                             .style(theme::segmented_tab_btn(
                                 p,
@@ -3290,13 +3344,13 @@ impl EtherApp {
                             )),
                             button(
                                 row![
-                                    Icon::Sparkles.view(12.0, p.accent),
-                                    text("Trợ lý toàn khung").size(11),
+                                    Icon::Sparkles.view(14.0, p.accent),
+                                    text(sas::MODE_STRIP_FULL).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
                                 ]
-                                .spacing(5)
+                                .spacing(6)
                                 .align_y(Alignment::Center),
                             )
-                            .padding([4, 9])
+                            .padding([6, 11])
                             .on_press(Message::SetAssistantViewMode(AssistantViewMode::Full))
                             .style(theme::segmented_tab_btn(
                                 p,
@@ -3304,26 +3358,26 @@ impl EtherApp {
                             )),
                             button(
                                 row![
-                                    Icon::Columns.view(12.0, p.accent),
-                                    text("Chia đôi (Editor | Trợ lý)").size(11),
+                                    Icon::Columns.view(14.0, p.accent),
+                                    text(sas::MODE_STRIP_SPLIT).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
                                 ]
-                                .spacing(5)
+                                .spacing(6)
                                 .align_y(Alignment::Center),
                             )
-                            .padding([4, 9])
+                            .padding([6, 11])
                             .on_press(Message::SetAssistantViewMode(AssistantViewMode::Split))
                             .style(theme::segmented_tab_btn(
                                 p,
                                 self.assistant_mode == AssistantViewMode::Split
                             )),
                             space::horizontal(),
-                            text(tab_title).size(11).color(p.text_muted),
+                            text(tab_title).size(theme::TEXT_META).color(p.text_secondary),
                             button(
-                                row![Icon::Save.view(12.0, p.text_primary), text("Lưu").size(11)]
-                                    .spacing(4)
+                                row![Icon::Save.view(14.0, p.text_primary), text(sc::SAVE).font(theme::FONT_MEDIUM).size(theme::TEXT_META)]
+                                    .spacing(5)
                                     .align_y(Alignment::Center),
                             )
-                            .padding([4, 9])
+                            .padding([6, 11])
                             .on_press(Message::Translate(TranslateMsg::SaveActiveTab))
                             .style(theme::subtle_btn(p)),
                         ]
@@ -3535,12 +3589,12 @@ impl EtherApp {
 
         let brand = row![
             logo,
-            text("Ether Editor")
+            text(sa::NAME)
                 .font(theme::FONT_BOLD)
                 .size(15.5)
                 .color(p.text_primary),
             container(
-                text("v2.0")
+                text(sa::VERSION_BADGE)
                     .font(theme::FONT_SEMIBOLD)
                     .size(12)
                     .color(p.text_secondary),
@@ -3562,7 +3616,7 @@ impl EtherApp {
                             p.text_secondary
                         }
                     ),
-                    text("Trang chủ")
+                    text(sa::NAV_HOME)
                         .font(theme::FONT_SEMIBOLD)
                         .size(theme::TEXT_CONTROL),
                 ]
@@ -3582,7 +3636,7 @@ impl EtherApp {
                             p.text_secondary
                         }
                     ),
-                    text("Dịch thuật")
+                    text(sa::NAV_TRANSLATE)
                         .font(theme::FONT_SEMIBOLD)
                         .size(theme::TEXT_CONTROL),
                 ]
@@ -3598,8 +3652,8 @@ impl EtherApp {
         let cmd_trigger = button(
             row![
                 Icon::Search.view(15.0, p.text_secondary),
-                text("Lệnh nhanh").font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary),
-                container(text("Ctrl+K").font(theme::FONT_MEDIUM).size(12).color(p.text_secondary))
+                text(sa::CMD_QUICK_TRIGGER).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary),
+                container(text(sa::CMD_SHORTCUT_HINT).font(theme::FONT_MEDIUM).size(12).color(p.text_secondary))
                     .padding([2, 6])
                     .style(theme::pill_badge_style(p.bg_surface, p.border_strong, p.text_secondary)),
             ]
@@ -3610,17 +3664,21 @@ impl EtherApp {
         .on_press(Message::TogglePalette)
         .style(theme::subtle_btn(p));
 
-        let scale_pct = (self.ui_scale * 100.0).round() as i32;
+        let scale_pct = ((self.ui_scale * 100.0).round() as i32).to_string();
         let zoom_controls = row![
-            button(text("A−").font(theme::FONT_SEMIBOLD).size(12.5))
+            button(text(sa::ZOOM_OUT).font(theme::FONT_SEMIBOLD).size(12.5))
                 .padding([5, 7])
                 .on_press(Message::UiScaleStep(-0.1))
                 .style(theme::win_ctrl_btn(p, false)),
-            button(text(format!("{scale_pct}%")).font(theme::FONT_MEDIUM).size(12.5))
-                .padding([5, 6])
-                .on_press(Message::UiScaleReset)
-                .style(theme::win_ctrl_btn(p, false)),
-            button(text("A+").font(theme::FONT_SEMIBOLD).size(12.5))
+            button(
+                text(strings::fmt(sa::ZOOM_PCT, &[("pct", &scale_pct)]))
+                    .font(theme::FONT_MEDIUM)
+                    .size(12.5),
+            )
+            .padding([5, 6])
+            .on_press(Message::UiScaleReset)
+            .style(theme::win_ctrl_btn(p, false)),
+            button(text(sa::ZOOM_IN).font(theme::FONT_SEMIBOLD).size(12.5))
                 .padding([5, 7])
                 .on_press(Message::UiScaleStep(0.1))
                 .style(theme::win_ctrl_btn(p, false)),
@@ -3714,35 +3772,41 @@ impl EtherApp {
 
     fn view_confirm_modal<'a>(&self, p: Palette, action: &ConfirmAction) -> Element<'a, Message> {
         let (title, body, confirm_label) = match action {
-            ConfirmAction::DeleteGame(gid) => (
-                format!("Xóa dữ liệu ngoại tuyến {}?", gid.to_uppercase()),
-                "Thao tác này sẽ xóa toàn bộ bản ghi của game này trong db/bot_data.db và các tệp JSON liên quan trong gamedata/.".to_string(),
-                "Xóa dữ liệu",
-            ),
+            ConfirmAction::DeleteGame(gid) => {
+                let gup = gid.to_uppercase();
+                (
+                    strings::fmt(scf::DELETE_GAME_TITLE, &[("game", &gup)]),
+                    scf::DELETE_GAME_BODY.to_string(),
+                    scf::DELETE_GAME_BTN,
+                )
+            }
             ConfirmAction::DeleteFile { name, .. } => (
-                format!("Xóa tệp {name}?"),
-                "Tệp sẽ bị xóa vĩnh viễn khỏi đĩa và gỡ khỏi danh sách tệp gần đây.".to_string(),
-                "Xóa tệp",
+                strings::fmt(scf::DELETE_FILE_TITLE, &[("name", name)]),
+                scf::DELETE_FILE_BODY.to_string(),
+                scf::DELETE_FILE_BTN,
             ),
         };
 
         let dialog = container(
             column![
                 row![
-                    Icon::Alert.view(18.0, p.danger),
-                    text(title).size(15).color(p.text_primary),
+                    Icon::Alert.view(19.0, p.danger),
+                    text(title)
+                        .font(theme::FONT_BOLD)
+                        .size(theme::TEXT_MODAL_TITLE)
+                        .color(p.text_primary),
                 ]
-                .spacing(8)
+                .spacing(9)
                 .align_y(Alignment::Center),
-                text(body).size(13).color(p.text_secondary),
+                text(body).size(theme::TEXT_BODY).color(p.text_secondary),
                 row![
                     space::horizontal(),
-                    button(text("Hủy").size(13))
-                        .padding([7, 14])
+                    button(text(sc::CANCEL).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
+                        .padding([8, 15])
                         .on_press(Message::ConfirmDialogCancel)
                         .style(theme::subtle_btn(p)),
-                    button(text(confirm_label).size(13))
-                        .padding([7, 14])
+                    button(text(confirm_label).font(theme::FONT_SEMIBOLD).size(theme::TEXT_CONTROL))
+                        .padding([8, 16])
                         .on_press(Message::ConfirmDialogAccept)
                         .style(theme::danger_btn(p)),
                 ]
@@ -3750,8 +3814,8 @@ impl EtherApp {
             ]
             .spacing(16),
         )
-        .width(Length::Fixed(430.0))
-        .padding([18, 20])
+        .width(Length::Fixed(480.0))
+        .padding([20, 22])
         .style(theme::modal_style(p));
 
         container(
@@ -3771,21 +3835,21 @@ impl EtherApp {
 
     fn view_shortcuts_modal<'a>(&self, p: Palette) -> Element<'a, Message> {
         let items: &[(&str, &str)] = &[
-            ("Ctrl + K", "Mở Command Palette (tìm lệnh tiếng Việt không dấu / tiếng Anh)"),
-            ("Ctrl + 1 / Ctrl + 2", "Chuyển nhanh giữa Trang chủ và Không gian Dịch thuật"),
-            ("Ctrl + Shift + A", "Bật / Tắt Trợ lý dịch (Auto, Interwiki, Prose & Pill)"),
-            ("Ctrl + L", "Bật / Tắt Ngăn Tra cứu (CSDL SQLite, Từ điển ưu tiên, Gom cụm)"),
-            ("Ctrl + S / Ctrl + N", "Lưu bài viết đang mở / Tạo tab mới"),
-            ("Ctrl + F / Ctrl + H", "Mở thanh Tìm kiếm & Thay thế"),
-            ("Ctrl + Z / Ctrl + Y", "Hoàn tác / Làm lại trong trình soạn thảo"),
-            ("Ctrl + B", "Ẩn / Hiện thanh bên Dịch thuật"),
-            ("Ctrl + Shift + P", "Làm mới bản Xem trước Fandom (action=parse)"),
-            ("Ctrl + Shift + U", "Mở hộp thoại Xuất bản lên Wiki VI (BotPassword)"),
-            ("Ctrl + + / - / 0", "Phóng to / Thu nhỏ / Đặt lại cỡ chữ trình soạn thảo"),
-            ("Ctrl + Alt + + / - / 0", "Phóng to / Thu nhỏ / Đặt lại tỷ lệ giao diện toàn ứng dụng (A− / A+)"),
-            ("Ctrl + , / Ctrl + Shift + T", "Mở Cài đặt / Đổi giao diện Sáng ↔ Tối"),
-            ("Con lăn chuột (khi kéo Pill)", "Chỉnh số từ thay thế 1..15 khi kéo thả Wikilink Pill"),
-            ("F5 / F1 / Esc", "Làm mới dữ liệu / Bảng phím tắt / Đóng hộp thoại"),
+            ("Ctrl + K", ssk::DESC_PALETTE),
+            ("Ctrl + 1 / Ctrl + 2", ssk::DESC_SCREENS),
+            ("Ctrl + Shift + A", ssk::DESC_ASSISTANT),
+            ("Ctrl + L", ssk::DESC_LOOKUP),
+            ("Ctrl + S / Ctrl + N", ssk::DESC_SAVE_NEW),
+            ("Ctrl + F / Ctrl + H", ssk::DESC_FIND),
+            ("Ctrl + Z / Ctrl + Y", ssk::DESC_UNDO_REDO),
+            ("Ctrl + B", ssk::DESC_SIDEBAR),
+            ("Ctrl + Shift + P", ssk::DESC_PREVIEW),
+            ("Ctrl + Shift + U", ssk::DESC_PUBLISH),
+            ("Ctrl + + / - / 0", ssk::DESC_EDITOR_ZOOM),
+            ("Ctrl + Alt + + / - / 0", ssk::DESC_UI_SCALE),
+            ("Ctrl + , / Ctrl + Shift + T", ssk::DESC_SETTINGS_THEME),
+            (ssk::KEY_PILL_WHEEL, ssk::DESC_PILL_WHEEL),
+            ("F5 / F1 / Esc", ssk::DESC_MISC),
         ];
 
         let mut list = column![].spacing(6);
@@ -3812,7 +3876,7 @@ impl EtherApp {
             column![
                 row![
                     Icon::Keyboard.view(19.0, p.accent),
-                    text("Phím tắt Ether Editor")
+                    text(ssk::MODAL_TITLE)
                         .font(theme::FONT_BOLD)
                         .size(theme::TEXT_MODAL_TITLE)
                         .color(p.text_primary),
@@ -3941,7 +4005,10 @@ fn download_sipper(
 
         match worker.await {
             Ok(res) => res,
-            Err(e) => Err(format!("Tác vụ tải xuống gặp lỗi: {e}")),
+            Err(e) => {
+                let es = e.to_string();
+                Err(strings::fmt(stt::DOWNLOAD_TASK_FAILED, &[("err", &es)]))
+            }
         }
     })
 }

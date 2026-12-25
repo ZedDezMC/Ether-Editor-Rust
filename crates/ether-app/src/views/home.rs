@@ -13,6 +13,7 @@ use ether_core::converter::GameWikiStats;
 use ether_core::history::RecentFileRecord;
 use ether_core::paths::format_bytes;
 use ether_core::project::StorageStats;
+use ether_core::strings::{self, common as sc, home as sh};
 
 use crate::icons::Icon;
 use crate::theme::{self, Palette, parse_hex_color};
@@ -83,11 +84,11 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, HomeMsg> {
     // Top row: concise section header + Check updates / Refresh actions
     let header = row![
         column![
-            text("Tổng quan dự án")
+            text(sh::PAGE_TITLE)
                 .font(theme::FONT_BOLD)
                 .size(theme::TEXT_PAGE_TITLE)
                 .color(p.text_primary),
-            text("Quản lý dữ liệu TextMap ngoại tuyến, thống kê Wiki Fandom và lịch phát hành.")
+            text(sh::PAGE_SUBTITLE)
                 .size(theme::TEXT_BODY)
                 .color(p.text_secondary),
         ]
@@ -97,9 +98,9 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, HomeMsg> {
             row![
                 Icon::Database.view(16.0, p.text_secondary),
                 text(if props.checking_updates {
-                    "Đang kiểm tra Git..."
+                    sh::BTN_CHECKING_GIT
                 } else {
-                    "Kiểm tra cập nhật dữ liệu"
+                    sh::BTN_CHECK_GIT
                 })
                 .font(theme::FONT_MEDIUM)
                 .size(theme::TEXT_CONTROL),
@@ -113,7 +114,7 @@ pub fn view_home<'a>(props: HomeViewProps<'a>) -> Element<'a, HomeMsg> {
         button(
             row![
                 Icon::Refresh.view(16.0, p.text_secondary),
-                text("Làm mới").font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
+                text(sc::REFRESH).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
             ]
             .spacing(7)
             .align_y(Alignment::Center),
@@ -219,10 +220,13 @@ fn view_game_card<'a>(p: Palette, g: &'a GameCardState) -> Element<'a, HomeMsg> 
         container(
             row![
                 Icon::Check.view(13.0, p.success),
-                text(format!("Đã cài · {}", g.installed_version))
-                    .font(theme::FONT_MEDIUM)
-                    .size(theme::TEXT_META)
-                    .color(p.success),
+                text(strings::fmt(
+                    sh::STATUS_INSTALLED,
+                    &[("version", &g.installed_version)],
+                ))
+                .font(theme::FONT_MEDIUM)
+                .size(theme::TEXT_META)
+                .color(p.success),
             ]
             .spacing(5)
             .align_y(Alignment::Center),
@@ -231,7 +235,7 @@ fn view_game_card<'a>(p: Palette, g: &'a GameCardState) -> Element<'a, HomeMsg> 
         .style(theme::pill_badge_style(p.success_soft, p.success, p.success))
     } else {
         container(
-            text("Chưa tải dữ liệu")
+            text(sh::STATUS_NOT_INSTALLED)
                 .font(theme::FONT_MEDIUM)
                 .size(theme::TEXT_META)
                 .color(p.text_secondary),
@@ -245,7 +249,7 @@ fn view_game_card<'a>(p: Palette, g: &'a GameCardState) -> Element<'a, HomeMsg> 
         if let Some(ref det) = g.detected_version {
             meta_row = meta_row.push(
                 container(
-                    text(format!("Mới: {det}"))
+                    text(strings::fmt(sh::BADGE_NEW_VERSION, &[("version", det)]))
                         .font(theme::FONT_SEMIBOLD)
                         .size(theme::TEXT_META)
                         .color(p.warning),
@@ -260,7 +264,7 @@ fn view_game_card<'a>(p: Palette, g: &'a GameCardState) -> Element<'a, HomeMsg> 
         column![
             row![
                 text(if g.progress_msg.is_empty() {
-                    "Đang tải..."
+                    sh::DOWNLOADING_DEFAULT
                 } else {
                     g.progress_msg.as_str()
                 })
@@ -276,7 +280,7 @@ fn view_game_card<'a>(p: Palette, g: &'a GameCardState) -> Element<'a, HomeMsg> 
             progress_bar(0.0..=100.0, g.progress_pct as f32).girth(8.0),
             row![
                 space::horizontal(),
-                button(text("Hủy tải").font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+                button(text(sh::BTN_CANCEL_DOWNLOAD).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
                     .padding([5, 12])
                     .on_press(HomeMsg::CancelDownloadGame(g.game_id.to_string()))
                     .style(theme::danger_btn(p)),
@@ -286,18 +290,18 @@ fn view_game_card<'a>(p: Palette, g: &'a GameCardState) -> Element<'a, HomeMsg> 
         .into()
     } else {
         let dl_label = if !g.installed {
-            "Tải dữ liệu"
+            sh::BTN_DOWNLOAD_DATA
         } else if g.has_update {
-            "Cập nhật"
+            sh::BTN_UPDATE_DATA
         } else {
-            "Tải lại"
+            sh::BTN_REDOWNLOAD_DATA
         };
 
         let mut actions = row![
             button(
                 row![
                     Icon::Translate.view(15.0, theme::hex(0x09, 0x0d, 0x14)),
-                    text("Dịch ngay").font(theme::FONT_SEMIBOLD).size(theme::TEXT_CONTROL),
+                    text(sh::BTN_TRANSLATE_NOW).font(theme::FONT_SEMIBOLD).size(theme::TEXT_CONTROL),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -393,14 +397,14 @@ fn view_growth_panel<'a>(
 
     let header = row![
         Icon::Chart.view(18.0, p.game_color(selected_game)),
-        text("Tăng trưởng Wiki Fandom (5 ngày)")
+        text(sh::GROWTH_TITLE)
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_SECTION_TITLE)
             .color(p.text_primary),
         space::horizontal(),
-        tab_btn("genshin", "Genshin"),
-        tab_btn("hsr", "HSR"),
-        tab_btn("zzz", "ZZZ"),
+        tab_btn("genshin", sc::GAME_GENSHIN_SHORT),
+        tab_btn("hsr", sc::GAME_HSR_SHORT),
+        tab_btn("zzz", sc::GAME_ZZZ_SHORT),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -410,18 +414,19 @@ fn view_growth_panel<'a>(
 
     let metrics_and_chart: Element<'a, HomeMsg> = if let Some(st) = active_stat {
         let badge_text = if st.growth_badge.is_empty() {
-            format!("+{} bài", st.growth_articles)
+            let cnt_s = st.growth_articles.to_string();
+            strings::fmt(sh::GROWTH_BADGE_FALLBACK, &[("count", &cnt_s)])
         } else {
             st.growth_badge.clone()
         };
 
         let metrics_strip = row![
-            metric_cell(p, "Bài viết VI", format_number(st.vi.articles), accent),
-            metric_cell(p, "Chỉnh sửa", format_number(st.vi.edits), p.text_primary),
-            metric_cell(p, "Hình ảnh", format_number(st.vi.images), p.text_primary),
+            metric_cell(p, sh::GROWTH_METRIC_ARTICLES_VI, format_number(st.vi.articles), accent),
+            metric_cell(p, sh::GROWTH_METRIC_EDITS, format_number(st.vi.edits), p.text_primary),
+            metric_cell(p, sh::GROWTH_METRIC_IMAGES, format_number(st.vi.images), p.text_primary),
             metric_cell(
                 p,
-                "Hoạt động (tháng)",
+                sh::GROWTH_METRIC_ACTIVE_USERS,
                 format_number(st.vi.active_users),
                 p.success
             ),
@@ -451,7 +456,7 @@ fn view_growth_panel<'a>(
         column![metrics_strip, chart_widget].spacing(14).into()
     } else if loading {
         container(
-            text("Đang tải số liệu thống kê Wiki...")
+            text(sh::GROWTH_LOADING)
                 .size(theme::TEXT_BODY)
                 .color(p.text_secondary),
         )
@@ -461,7 +466,7 @@ fn view_growth_panel<'a>(
         .into()
     } else {
         container(
-            text("Chưa có dữ liệu thống kê.")
+            text(sh::GROWTH_EMPTY)
                 .size(theme::TEXT_BODY)
                 .color(p.text_secondary),
         )
@@ -508,12 +513,12 @@ fn view_recent_and_storage_panel<'a>(
 ) -> Element<'a, HomeMsg> {
     let header = row![
         Icon::File.view(18.0, p.accent),
-        text("Tệp gần đây & Dung lượng")
+        text(sh::RECENT_TITLE)
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_SECTION_TITLE)
             .color(p.text_primary),
         space::horizontal(),
-        text_input("Lọc tệp...", search)
+        text_input(sh::RECENT_FILTER_PLACEHOLDER, search)
             .on_input(HomeMsg::RecentSearchChanged)
             .width(Length::Fixed(230.0))
             .padding([7, 11])
@@ -534,9 +539,9 @@ fn view_recent_and_storage_panel<'a>(
         list_col = list_col.push(
             container(
                 text(if recent_files.is_empty() {
-                    "Chưa có tệp nào trong thư mục saves/. Bắt đầu dịch một bài viết và nhấn Lưu để quản lý tại đây."
+                    sh::RECENT_EMPTY_DISK
                 } else {
-                    "Không có tệp khớp từ khóa tìm kiếm."
+                    sh::RECENT_EMPTY_SEARCH
                 })
                 .size(theme::TEXT_BODY)
                 .color(p.text_secondary),
@@ -548,7 +553,7 @@ fn view_recent_and_storage_panel<'a>(
             let is_renaming = renaming_path == Some(rec.path.as_str());
             if is_renaming {
                 let edit_row = row![
-                    text_input("Tên tệp mới...", rename_draft)
+                    text_input(sh::RECENT_RENAME_PLACEHOLDER, rename_draft)
                         .on_input(HomeMsg::RenameInputChanged)
                         .on_submit(HomeMsg::ConfirmRenameFile)
                         .padding([7, 10])
@@ -658,29 +663,30 @@ fn view_recent_and_storage_panel<'a>(
         );
     }
 
+    let db_sz = format_bytes(storage.db_bytes);
+    let tm_sz = format_bytes(storage.text_map_bytes);
+    let ca_sz = format_bytes(storage.cache_bytes);
+    let tot_sz = format_bytes(storage.db_bytes + storage.text_map_bytes + storage.cache_bytes);
     let storage_footer = column![
         container(space::vertical().height(1)).width(Fill).style(theme::divider_style(p)),
         row![
-            text(format!("SQLite DB: {}", format_bytes(storage.db_bytes)))
+            text(strings::fmt(sh::STORAGE_DB, &[("size", &db_sz)]))
                 .font(theme::FONT_MEDIUM)
                 .size(theme::TEXT_META)
                 .color(p.accent),
-            text(format!("TextMap: {}", format_bytes(storage.text_map_bytes)))
+            text(strings::fmt(sh::STORAGE_TEXTMAP, &[("size", &tm_sz)]))
                 .font(theme::FONT_MEDIUM)
                 .size(theme::TEXT_META)
                 .color(p.hsr),
-            text(format!("Lưu trữ & Cache: {}", format_bytes(storage.cache_bytes)))
+            text(strings::fmt(sh::STORAGE_CACHE, &[("size", &ca_sz)]))
                 .font(theme::FONT_MEDIUM)
                 .size(theme::TEXT_META)
                 .color(p.text_secondary),
             space::horizontal(),
-            text(format!(
-                "Tổng {}",
-                format_bytes(storage.db_bytes + storage.text_map_bytes + storage.cache_bytes)
-            ))
-            .font(theme::FONT_SEMIBOLD)
-            .size(theme::TEXT_META)
-            .color(p.text_primary),
+            text(strings::fmt(sh::STORAGE_TOTAL, &[("size", &tot_sz)]))
+                .font(theme::FONT_SEMIBOLD)
+                .size(theme::TEXT_META)
+                .color(p.text_primary),
         ]
         .spacing(16),
         seg_bar,
@@ -714,18 +720,23 @@ fn view_calendar_panel<'a>(
 ) -> Element<'a, HomeMsg> {
     let today = Local::now().date_naive();
 
+    let month_s = format!("{month:02}");
+    let year_s = year.to_string();
     let header = row![
         Icon::Calendar.view(18.0, p.accent),
-        text(format!("Lịch sự kiện · Tháng {month:02}/{year}"))
-            .font(theme::FONT_SEMIBOLD)
-            .size(theme::TEXT_SECTION_TITLE)
-            .color(p.text_primary),
+        text(strings::fmt(
+            sh::CALENDAR_TITLE,
+            &[("month", &month_s), ("year", &year_s)],
+        ))
+        .font(theme::FONT_SEMIBOLD)
+        .size(theme::TEXT_SECTION_TITLE)
+        .color(p.text_primary),
         space::horizontal(),
         button(Icon::ChevronLeft.view(16.0, p.text_secondary))
             .padding([6, 8])
             .on_press(HomeMsg::CalendarPrevMonth)
             .style(theme::ghost_btn(p, false)),
-        button(text("Hôm nay").font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+        button(text(sc::TODAY).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
             .padding([6, 12])
             .on_press(HomeMsg::CalendarToday)
             .style(theme::subtle_btn(p)),
@@ -749,10 +760,10 @@ fn view_calendar_panel<'a>(
     };
 
     let filter_row = row![
-        fbtn("all", "Tất cả"),
-        fbtn("genshin", "Genshin"),
-        fbtn("hsr", "HSR"),
-        fbtn("zzz", "ZZZ"),
+        fbtn("all", sc::ALL),
+        fbtn("genshin", sc::GAME_GENSHIN_SHORT),
+        fbtn("hsr", sc::GAME_HSR_SHORT),
+        fbtn("zzz", sc::GAME_ZZZ_SHORT),
     ]
     .spacing(6);
 
@@ -838,13 +849,15 @@ fn view_calendar_panel<'a>(
         .filter(|e| e.matches_date(selected_date))
         .collect();
 
+    let sel_date_s = selected_date.format("%d/%m/%Y").to_string();
+    let ev_cnt_s = selected_events.len().to_string();
     let agenda_header = row![
-        text(format!("Ngày {}", selected_date.format("%d/%m/%Y")))
+        text(strings::fmt(sh::CALENDAR_SELECTED_DATE, &[("date", &sel_date_s)]))
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_BODY)
             .color(p.text_primary),
         space::horizontal(),
-        text(format!("{} sự kiện", selected_events.len()))
+        text(strings::fmt(sh::CALENDAR_EVENTS_COUNT, &[("count", &ev_cnt_s)]))
             .font(theme::FONT_MEDIUM)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
@@ -853,13 +866,13 @@ fn view_calendar_panel<'a>(
     let mut agenda_col = column![].spacing(9);
     if loading && events.is_empty() {
         agenda_col = agenda_col.push(
-            text("Đang đồng bộ lịch phát hành 45 ngày...")
+            text(sh::CALENDAR_LOADING)
                 .size(theme::TEXT_BODY)
                 .color(p.text_secondary),
         );
     } else if selected_events.is_empty() {
         agenda_col = agenda_col.push(
-            text("Không có sự kiện phát hành hoặc bản lưu nào trong ngày này.")
+            text(sh::CALENDAR_EMPTY_DAY)
                 .size(theme::TEXT_BODY)
                 .color(p.text_secondary),
         );

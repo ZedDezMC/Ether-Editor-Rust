@@ -6,6 +6,7 @@ use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{read_text_strip_bom, write_text_atomic};
+use crate::strings;
 
 /// Exact `snake_case` schema shared between `saves/*.json` (`assistant_state`) and `tabs_session.json` (`AssistantState`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -205,7 +206,11 @@ impl TabSessionContainer {
                         .as_deref()
                         .is_some_and(|t| t.to_ascii_lowercase().ends_with(".json"))
                     {
-                        tab.title = Some(format!("Chưa tiêu đề-{} *", tab.id));
+                        let id_s = tab.id.to_string();
+                        tab.title = Some(strings::fmt(
+                            strings::app::UNTITLED_MISSING_FILE,
+                            &[("id", &id_s)],
+                        ));
                     }
                 }
             }

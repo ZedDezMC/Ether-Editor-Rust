@@ -2,6 +2,8 @@ use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 
+use ether_core::strings;
+
 use crate::theme::Palette;
 
 #[derive(Debug, Clone)]
@@ -200,7 +202,11 @@ impl<M> canvas::Program<M> for GrowthChart {
         if let Some(idx) = state.hovered_idx {
             if let (Some(pt), Some(&val)) = (coords.get(idx), self.points.get(idx)) {
                 let date_str = self.dates.get(idx).map(String::as_str).unwrap_or("");
-                let label = format!("{date_str}: +{} bài", val.round() as i32);
+                let cnt = (val.round() as i32).to_string();
+                let label = strings::fmt(
+                    strings::home::CHART_TOOLTIP,
+                    &[("date", date_str), ("count", &cnt)],
+                );
                 let pill_w = (label.len() as f32 * 7.8).max(114.0);
                 let pill_h = 26.0;
                 let pill_x = (pt.x - pill_w * 0.5).clamp(pad_left, bounds.width - pill_w - 6.0);

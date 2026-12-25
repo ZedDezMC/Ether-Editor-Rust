@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::converter::{ETHER_AUTH_TOKEN, ETHER_CLIENT_HEADER};
 use crate::paths::{read_text_strip_bom, write_text_atomic};
+use crate::strings;
 
 pub const VERCEL_RECENTCHANGES_URL: &str = "https://fandom-api-smoky.vercel.app";
 pub const VERCEL_PROXY_URL: &str = "https://fandom-api-smoky.vercel.app/proxy";
@@ -44,7 +45,7 @@ impl WikiRecentChangeItem {
 
     pub fn safe_comment(&self) -> &str {
         if self.comment.trim().is_empty() {
-            "Không có tóm tắt chỉnh sửa"
+            strings::core_fandom::RC_NO_SUMMARY
         } else {
             &self.comment
         }
@@ -189,18 +190,24 @@ impl FandomApiService {
                 Ok(body) => parse_mediawiki_recent_changes_json(&body, since_clean),
                 Err(e) => WikiRecentChangesResult {
                     status: "error".to_string(),
-                    message: Some(format!("Lỗi kết nối Fandom API: {e}")),
+                    message: Some(strings::fmt(
+                        strings::core_fandom::API_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    )),
                     changes: Vec::new(),
                 },
             },
             Ok(_) => WikiRecentChangesResult {
                 status: "error".to_string(),
-                message: Some("Không lấy được hoạt động gần đây từ máy chủ.".to_string()),
+                message: Some(strings::core_fandom::RC_FETCH_FAILED.to_string()),
                 changes: Vec::new(),
             },
             Err(e) => WikiRecentChangesResult {
                 status: "error".to_string(),
-                message: Some(format!("Lỗi kết nối Fandom API: {e}")),
+                message: Some(strings::fmt(
+                    strings::core_fandom::API_CONNECT_ERROR,
+                    &[("err", &e.to_string())],
+                )),
                 changes: Vec::new(),
             },
         }
@@ -376,14 +383,14 @@ impl FandomApiService {
         if bot_user.trim().is_empty() || bot_password.trim().is_empty() {
             return WikiPublishResult {
                 success: false,
-                message: "Chưa nhập tên tài khoản hoặc mật khẩu Bot.".to_string(),
+                message: strings::core_fandom::BOT_MISSING_CREDS.to_string(),
                 ..Default::default()
             };
         }
         if !is_verify_only && title.trim().is_empty() {
             return WikiPublishResult {
                 success: false,
-                message: "Chưa nhập tiêu đề bài viết cần xuất bản.".to_string(),
+                message: strings::core_fandom::PUBLISH_MISSING_TITLE.to_string(),
                 ..Default::default()
             };
         }
@@ -403,7 +410,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -414,7 +424,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -427,7 +440,7 @@ impl FandomApiService {
         if login_token.is_empty() {
             return WikiPublishResult {
                 success: false,
-                message: "Không thể lấy login token từ máy chủ Fandom.".to_string(),
+                message: strings::core_fandom::LOGIN_TOKEN_FAILED.to_string(),
                 ..Default::default()
             };
         }
@@ -450,7 +463,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -461,7 +477,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -476,13 +495,13 @@ impl FandomApiService {
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(if login_result.is_empty() {
-                    "Mật khẩu Bot không chính xác"
+                    strings::core_fandom::BOT_WRONG_PASSWORD
                 } else {
                     login_result
                 });
             return WikiPublishResult {
                 success: false,
-                message: format!("Đăng nhập Bot thất bại: {reason}"),
+                message: strings::fmt(strings::core_fandom::BOT_LOGIN_FAILED, &[("reason", reason)]),
                 ..Default::default()
             };
         }
@@ -490,7 +509,7 @@ impl FandomApiService {
         if is_verify_only {
             return WikiPublishResult {
                 success: true,
-                message: "Xác thực tài khoản BotPassword thành công!".to_string(),
+                message: strings::core_fandom::BOT_VERIFY_SUCCESS.to_string(),
                 ..Default::default()
             };
         }
@@ -507,7 +526,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -518,7 +540,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -531,14 +556,14 @@ impl FandomApiService {
         if csrf_token.is_empty() {
             return WikiPublishResult {
                 success: false,
-                message: "Không thể lấy CSRF token sau khi đăng nhập.".to_string(),
+                message: strings::core_fandom::CSRF_TOKEN_FAILED.to_string(),
                 ..Default::default()
             };
         }
 
         // Step 4: Edit / Publish
         let effective_summary = if summary.trim().is_empty() {
-            "Xuất bản bởi Ether Editor"
+            strings::translate::PUBLISH_SUMMARY_DEFAULT
         } else {
             summary.trim()
         };
@@ -569,7 +594,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -579,7 +607,10 @@ impl FandomApiService {
             Err(e) => {
                 return WikiPublishResult {
                     success: false,
-                    message: format!("Lỗi kết nối xuất bản: {e}"),
+                    message: strings::fmt(
+                        strings::core_fandom::PUBLISH_CONNECT_ERROR,
+                        &[("err", &e.to_string())],
+                    ),
                     ..Default::default()
                 };
             }
@@ -590,11 +621,11 @@ impl FandomApiService {
             let info = err_obj
                 .get("info")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Lỗi MediaWiki");
+                .unwrap_or(strings::core_fandom::MEDIAWIKI_ERROR_FALLBACK);
             let msg = if code.eq_ignore_ascii_case("editconflict") {
-                "Xung đột chỉnh sửa: Có người khác vừa cập nhật trang này trên Wiki VI trong lúc bạn thao tác!".to_string()
+                strings::core_fandom::EDIT_CONFLICT.to_string()
             } else {
-                format!("Lỗi xuất bản: {info}")
+                strings::fmt(strings::core_fandom::PUBLISH_ERROR, &[("info", info)])
             };
             return WikiPublishResult {
                 success: false,
@@ -622,7 +653,7 @@ impl FandomApiService {
                 self.record_user_upload_success(game, &res_title, page_id, new_rev_id);
                 return WikiPublishResult {
                     success: true,
-                    message: "Xuất bản bài viết lên Fandom Wiki thành công!".to_string(),
+                    message: strings::core_fandom::PUBLISH_SUCCESS.to_string(),
                     page_id,
                     new_rev_id,
                     title: Some(res_title),
@@ -632,7 +663,7 @@ impl FandomApiService {
 
         WikiPublishResult {
             success: false,
-            message: "Không nhận được phản hồi xác nhận từ máy chủ.".to_string(),
+            message: strings::core_fandom::PUBLISH_NO_CONFIRM.to_string(),
             ..Default::default()
         }
     }
@@ -666,17 +697,17 @@ impl FandomApiService {
             ])
             .send()
             .await
-            .map_err(|e| format!("Lỗi gọi Fandom Parse API: {e}"))?;
+            .map_err(|e| strings::fmt(strings::core_fandom::PARSE_API_ERROR, &[("err", &e.to_string())]))?;
 
         let val: Value = resp
             .json()
             .await
-            .map_err(|e| format!("Lỗi phân tích phản hồi Preview: {e}"))?;
+            .map_err(|e| strings::fmt(strings::core_fandom::PARSE_JSON_ERROR, &[("err", &e.to_string())]))?;
 
         val.pointer("/parse/text/*")
             .and_then(|v| v.as_str())
             .map(String::from)
-            .ok_or_else(|| "Không nhận được HTML xem trước từ Fandom.".to_string())
+            .ok_or_else(|| strings::core_fandom::PARSE_NO_HTML.to_string())
     }
 
     pub fn record_user_upload_success(&self, game: &str, title: &str, page_id: i64, rev_id: i64) {

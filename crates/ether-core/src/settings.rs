@@ -5,6 +5,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{read_text_strip_bom, write_text_atomic};
+use crate::strings;
 
 pub const DPAPI_PREFIX: &str = "dpapi:";
 
@@ -51,16 +52,16 @@ fn default_font_family() -> String {
     "Google Sans Code".to_string()
 }
 fn default_font_size() -> String {
-    "14 (Mặc định)".to_string()
+    strings::settings::OPT_FONT_SIZE_DEFAULT.to_string()
 }
 fn default_line_height() -> String {
-    "1.6 (Mặc định)".to_string()
+    strings::settings::OPT_LINE_HEIGHT_DEFAULT.to_string()
 }
 fn default_update_interval() -> String {
-    "30 phút (Mặc định)".to_string()
+    strings::settings::OPT_UPDATE_30M_DEFAULT.to_string()
 }
 fn default_auto_save_interval() -> String {
-    "5 phút (Mặc định)".to_string()
+    strings::settings::OPT_AUTOSAVE_5M_DEFAULT.to_string()
 }
 fn default_true() -> bool {
     true
@@ -170,7 +171,11 @@ impl AppSettingsConfig {
     }
 
     pub fn auto_save_interval_secs(&self) -> Option<u64> {
-        if self.auto_save_interval.trim().eq_ignore_ascii_case("Tắt") {
+        if self
+            .auto_save_interval
+            .trim()
+            .eq_ignore_ascii_case(strings::settings::OPT_AUTOSAVE_OFF)
+        {
             return None;
         }
         Some(parse_leading_minutes(&self.auto_save_interval).unwrap_or(5) * 60)
@@ -180,19 +185,19 @@ impl AppSettingsConfig {
         let user = self.bot_user.trim();
         let pass = self.bot_password.trim();
         if user.is_empty() || pass.is_empty() {
-            return Err("Chưa nhập tên tài khoản hoặc mật khẩu Bot.".to_string());
+            return Err(strings::core_settings::ERR_BOT_EMPTY.to_string());
         }
         if user.contains(' ') {
-            return Err("Tên tài khoản Bot không được chứa khoảng trắng.".to_string());
+            return Err(strings::core_settings::ERR_BOT_USER_SPACES.to_string());
         }
         if user.contains('@') {
             let parts: Vec<&str> = user.split('@').collect();
             if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
-                return Err("Định dạng BotUser phải là TenTaiKhoan@TenBot.".to_string());
+                return Err(strings::core_settings::ERR_BOT_USER_FORMAT.to_string());
             }
         }
         if pass.len() < 8 || pass.contains(' ') {
-            return Err("BotPassword phải dài tối thiểu 8 ký tự và không chứa khoảng trắng.".to_string());
+            return Err(strings::core_settings::ERR_BOT_PASS_INVALID.to_string());
         }
         Ok(())
     }

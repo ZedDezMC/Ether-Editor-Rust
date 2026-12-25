@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::database::DatabaseService;
 use crate::paths::{read_text_strip_bom, resolve_project_root, write_text_atomic};
+use crate::strings;
 
 #[derive(Debug, Clone)]
 pub struct GameFilePart {
@@ -285,7 +286,7 @@ impl DownloadService {
         F: FnMut(&str, i32),
     {
         let cfg = get_game_repo(game_id)
-            .ok_or_else(|| format!("Không hỗ trợ mã game: {game_id}"))?;
+            .ok_or_else(|| strings::fmt(strings::core_download::UNSUPPORTED_GAME, &[("game", game_id)]))?;
 
         let mut download_plan: Vec<(String, PathBuf)> = Vec::new();
         for part in cfg.files {
@@ -303,7 +304,7 @@ impl DownloadService {
         for (idx, (url, dest)) in download_plan.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 self.cleanup_temp_files(cfg);
-                return Err("Đã hủy tải xuống.".to_string());
+                return Err(strings::core_download::CANCELLED.to_string());
             }
             let file_idx = idx + 1;
             self.download_single_file(url, dest, file_idx, total_files, cancel, &mut on_progress)
@@ -312,21 +313,24 @@ impl DownloadService {
 
         if cancel.load(Ordering::Relaxed) {
             self.cleanup_temp_files(cfg);
-            return Err("Đã hủy tải xuống.".to_string());
+            return Err(strings::core_download::CANCELLED.to_string());
         }
 
         // Stage 2: Merge multi-file parts (75%)
-        on_progress(&format!("Đang gộp TextMap cho {}...", cfg.display_name), 75);
+        on_progress(
+            &strings::fmt(strings::core_download::MERGING_TEXTMAP, &[("name", cfg.display_name)]),
+            75,
+        );
         let merged_path = self.merge_multi_file_parts(cfg)?;
 
         if cancel.load(Ordering::Relaxed) {
             let _ = fs::remove_file(&merged_path);
             self.cleanup_temp_files(cfg);
-            return Err("Đã hủy tải xuống.".to_string());
+            return Err(strings::core_download::CANCELLED.to_string());
         }
 
         // Stage 3: SQLite ingestion (88%..99%)
-        on_progress("Đang nhập dữ liệu vào CSDL SQLite...", 88);
+        on_progress(strings::core_download::IMPORTING_SQLITE, 88);
         db.create_tables().map_err(|e| e.to_string())?;
         db.populate_games_table().map_err(|e| e.to_string())?;
         let inserted = db
@@ -341,7 +345,11 @@ impl DownloadService {
         let _ = self.save_game_version(cfg.game_id, &current_ver);
         let _ = fs::remove_file(&merged_path);
         self.cleanup_temp_files(cfg);
-        on_progress(&format!("Hoàn tất nhập {inserted} mục!"), 100);
+        let inserted_s = inserted.to_string();
+        on_progress(
+            &strings::fmt(strings::core_download::IMPORT_DONE, &[("count", &inserted_s)]),
+            100,
+        );
         Ok(inserted)
     }
 
@@ -369,7 +377,7 @@ impl DownloadService {
         for attempt in 1..=2 {
             if cancel.load(Ordering::Relaxed) {
                 let _ = fs::remove_file(&tmp_path);
-                return Err("Đã hủy tải xuống.".to_string());
+                return Err(strings::core_download::CANCELLED.to_string());
             }
 
             let resp = match self
@@ -381,14 +389,22 @@ impl DownloadService {
             {
                 Ok(r) if r.status().is_success() => r,
                 Ok(r) => {
-                    last_err = format!("HTTP {} khi tải {file_name}", r.status());
+                    let st = r.status().to_string();
+                    last_err = strings::fmt(
+                        strings::core_download::HTTP_ERROR,
+                        &[("status", &st), ("file", &file_name)],
+                    );
                     if attempt < 2 {
                         tokio::time::sleep(Duration::from_millis(800)).await;
                     }
                     continue;
                 }
                 Err(e) => {
-                    last_err = format!("Lỗi mạng khi tải {file_name}: {e}");
+                    let es = e.to_string();
+                    last_err = strings::fmt(
+                        strings::core_download::NETWORK_ERROR,
+                        &[("file", &file_name), ("err", &es)],
+                    );
                     if attempt < 2 {
                         tokio::time::sleep(Duration::from_millis(800)).await;
                     }
@@ -406,7 +422,11 @@ impl DownloadService {
             while let Some(chunk) = match resp.chunk().await {
                 Ok(c) => c,
                 Err(e) => {
-                    last_err = format!("Lỗi đọc luồng {file_name}: {e}");
+                    let es = e.to_string();
+                    last_err = strings::fmt(
+                        strings::core_download::STREAM_ERROR,
+                        &[("file", &file_name), ("err", &es)],
+                    );
                     failed = true;
                     None
                 }
@@ -414,7 +434,7 @@ impl DownloadService {
                 if cancel.load(Ordering::Relaxed) {
                     drop(file);
                     let _ = fs::remove_file(&tmp_path);
-                    return Err("Đã hủy tải xuống.".to_string());
+                    return Err(strings::core_download::CANCELLED.to_string());
                 }
                 file.write_all(&chunk).map_err(|e| e.to_string())?;
                 downloaded += chunk.len() as u64;
@@ -426,8 +446,13 @@ impl DownloadService {
                     };
                     let overall =
                         (((file_idx - 1) as f64 + file_pct) / total_files as f64 * 72.0) as i32;
+                    let idx_s = file_idx.to_string();
+                    let tot_s = total_files.to_string();
                     on_progress(
-                        &format!("Đang tải {file_name} ({file_idx}/{total_files})..."),
+                        &strings::fmt(
+                            strings::core_download::DOWNLOADING_FILE,
+                            &[("file", &file_name), ("idx", &idx_s), ("total", &tot_s)],
+                        ),
                         overall,
                     );
                     last_report = Instant::now();

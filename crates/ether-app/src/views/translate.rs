@@ -7,6 +7,7 @@ use iced::{Alignment, Element, Fill, FillPortion, Length, Point, Rectangle, Rend
 
 use ether_core::fandom_api::{WikiPageCheckResult, WikiRecentChangeItem};
 use ether_core::session::{AssistantState, TabSessionItem};
+use ether_core::strings::{self, app as sa, common as sc, translate as st};
 use ether_core::theme::AppTheme;
 use ether_core::wikitext::SyntaxMode;
 
@@ -51,9 +52,10 @@ pub struct EditorTab {
 
 impl EditorTab {
     pub fn new(id: i32, game: &str) -> Self {
+        let id_s = id.to_string();
         Self {
             id,
-            title: format!("Chưa tiêu đề-{id}"),
+            title: strings::fmt(sa::UNTITLED_PREFIX, &[("id", &id_s)]),
             title_en: String::new(),
             title_vi: String::new(),
             game: game.to_string(),
@@ -83,7 +85,10 @@ impl EditorTab {
             title: item
                 .title
                 .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| format!("Chưa tiêu đề-{}", item.id.max(1))),
+                .unwrap_or_else(|| {
+                    let id_s = item.id.max(1).to_string();
+                    strings::fmt(sa::UNTITLED_PREFIX, &[("id", &id_s)])
+                }),
             title_en: item.title_en.unwrap_or_default(),
             title_vi: item.title_vi.unwrap_or_default(),
             game,
@@ -330,14 +335,14 @@ fn view_sidebar<'a>(
     };
 
     let game_section = column![
-        text("Dự án Wiki")
+        text(st::SIDEBAR_PROJECT_LABEL)
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
         row![
-            game_btn("genshin", "Genshin"),
-            game_btn("hsr", "HSR"),
-            game_btn("zzz", "ZZZ"),
+            game_btn("genshin", sc::GAME_GENSHIN_SHORT),
+            game_btn("hsr", sc::GAME_HSR_SHORT),
+            game_btn("zzz", sc::GAME_ZZZ_SHORT),
         ]
         .spacing(5),
     ]
@@ -345,18 +350,19 @@ fn view_sidebar<'a>(
 
     // EN Fetch + Queue
     let queue_status = if props.queue.is_empty() {
-        "Hàng đợi trống".to_string()
+        st::QUEUE_EMPTY.to_string()
     } else {
-        let pos = (props.queue_index + 1).clamp(0, props.queue.len() as i32);
-        format!("Hàng đợi {pos}/{}", props.queue.len())
+        let pos = (props.queue_index + 1).clamp(0, props.queue.len() as i32).to_string();
+        let tot = props.queue.len().to_string();
+        strings::fmt(st::QUEUE_PROGRESS, &[("pos", &pos), ("total", &tot)])
     };
 
     let en_section = column![
-        text("Bài viết nguồn (Wiki EN)")
+        text(st::SIDEBAR_EN_LABEL)
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
-        text_input("Tên bài hoặc dán URL Fandom...", title_en)
+        text_input(st::SIDEBAR_EN_PLACEHOLDER, title_en)
             .on_input(TranslateMsg::TitleEnChanged)
             .on_submit(TranslateMsg::FetchWikiEn)
             .padding([8, 11])
@@ -366,9 +372,13 @@ fn view_sidebar<'a>(
             button(
                 row![
                     Icon::Download.view(15.0, theme::hex(0x09, 0x0d, 0x14)),
-                    text(if props.fetching_en { "Đang tải..." } else { "Tải EN" })
-                        .font(theme::FONT_SEMIBOLD)
-                        .size(theme::TEXT_CONTROL),
+                    text(if props.fetching_en {
+                        st::BTN_FETCHING_EN
+                    } else {
+                        st::BTN_FETCH_EN
+                    })
+                    .font(theme::FONT_SEMIBOLD)
+                    .size(theme::TEXT_CONTROL),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -379,7 +389,7 @@ fn view_sidebar<'a>(
             button(
                 row![
                     Icon::List.view(15.0, p.text_primary),
-                    text("Hàng đợi").font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
+                    text(st::BTN_QUEUE).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -410,11 +420,11 @@ fn view_sidebar<'a>(
 
     // VI Title & Publish
     let vi_section = column![
-        text("Tiêu đề đích (Wiki VI)")
+        text(st::SIDEBAR_VI_LABEL)
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
-        text_input("Tên trang tiếng Việt...", title_vi)
+        text_input(st::SIDEBAR_VI_PLACEHOLDER, title_vi)
             .on_input(TranslateMsg::TitleViChanged)
             .padding([8, 11])
             .size(theme::TEXT_CONTROL)
@@ -422,7 +432,7 @@ fn view_sidebar<'a>(
         button(
             row![
                 Icon::Upload.view(15.0, p.text_primary),
-                text("Kiểm tra & Xuất bản Wiki VI")
+                text(st::BTN_PUBLISH_WIKI)
                     .font(theme::FONT_MEDIUM)
                     .size(theme::TEXT_CONTROL),
             ]
@@ -438,7 +448,7 @@ fn view_sidebar<'a>(
 
     // Recent Changes live feed
     let rc_header = row![
-        text("Thay đổi gần đây (Wiki VI)")
+        text(st::SIDEBAR_RECENT_CHANGES)
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
@@ -455,13 +465,13 @@ fn view_sidebar<'a>(
     let mut rc_list = column![].spacing(6);
     if props.recent_changes_loading && props.recent_changes.is_empty() {
         rc_list = rc_list.push(
-            text("Đang tải Recent Changes...")
+            text(st::RC_LOADING)
                 .size(theme::TEXT_META)
                 .color(p.text_secondary),
         );
     } else if props.recent_changes.is_empty() {
         rc_list = rc_list.push(
-            text("Chưa có dữ liệu. Nhấn Làm mới để quét Wiki VI.")
+            text(st::RC_EMPTY)
                 .size(theme::TEXT_META)
                 .color(p.text_secondary),
         );
@@ -616,7 +626,7 @@ fn view_action_bar<'a>(
             .on_press(TranslateMsg::ToggleSidebar)
             .style(theme::ghost_btn(p, props.sidebar_open)),
         button(
-            row![Icon::Save.view(15.0, p.text_primary), text("Lưu").font(theme::FONT_MEDIUM).size(theme::TEXT_META)]
+            row![Icon::Save.view(15.0, p.text_primary), text(sc::SAVE).font(theme::FONT_MEDIUM).size(theme::TEXT_META)]
                 .spacing(6)
                 .align_y(Alignment::Center),
         )
@@ -658,10 +668,18 @@ fn view_action_bar<'a>(
             .padding([5, 9])
             .on_press(TranslateMsg::ToggleSyntaxMode)
             .style(theme::ghost_btn(p, false)),
-        button(text(if props.word_wrap { "Wrap" } else { "Số dòng" }).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
-            .padding([5, 9])
-            .on_press(TranslateMsg::ToggleWordWrap)
-            .style(theme::ghost_btn(p, !props.word_wrap)),
+        button(
+            text(if props.word_wrap {
+                st::WRAP_MODE_WRAP
+            } else {
+                st::WRAP_MODE_LINES
+            })
+            .font(theme::FONT_MEDIUM)
+            .size(theme::TEXT_META),
+        )
+        .padding([5, 9])
+        .on_press(TranslateMsg::ToggleWordWrap)
+        .style(theme::ghost_btn(p, !props.word_wrap)),
         space::horizontal(),
         button(text("−").size(14))
             .padding([4, 8])
@@ -678,11 +696,11 @@ fn view_action_bar<'a>(
         container(space::vertical().height(18))
             .width(Length::Fixed(1.0))
             .style(theme::divider_style(p)),
-        mode_btn(PreviewMode::EditorOnly, Icon::Translate, "Soạn thảo"),
+        mode_btn(PreviewMode::EditorOnly, Icon::Translate, st::MODE_EDITOR),
         button(
             row![
                 Icon::Sparkles.view(15.0, if props.assistant_active { p.accent } else { p.text_secondary }),
-                text("Trợ lý").font(theme::FONT_MEDIUM).size(theme::TEXT_META),
+                text(st::MODE_ASSISTANT).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -690,12 +708,12 @@ fn view_action_bar<'a>(
         .padding([6, 10])
         .on_press(TranslateMsg::ToggleAssistantMode)
         .style(theme::segmented_tab_btn(p, props.assistant_active)),
-        mode_btn(PreviewMode::Split, Icon::Columns, "Chia đôi"),
-        mode_btn(PreviewMode::PreviewOnly, Icon::Eye, "Xem trước"),
+        mode_btn(PreviewMode::Split, Icon::Columns, st::MODE_SPLIT),
+        mode_btn(PreviewMode::PreviewOnly, Icon::Eye, st::MODE_PREVIEW),
         button(
             row![
                 Icon::Book.view(15.0, if props.lookup_drawer_open { p.accent } else { p.text_secondary }),
-                text("Tra cứu").font(theme::FONT_MEDIUM).size(theme::TEXT_META),
+                text(st::BTN_LOOKUP).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -732,41 +750,42 @@ fn view_find_bar<'a>(
     let badge = if find_q.is_empty() {
         String::new()
     } else {
-        format!("{match_count} kết quả")
+        let cnt = match_count.to_string();
+        strings::fmt(st::FIND_MATCHES_COUNT, &[("count", &cnt)])
     };
 
     let bar = row![
-        Icon::Search.view(14.0, p.text_muted),
-        text_input("Tìm trong văn bản...", find_q)
+        Icon::Search.view(15.0, p.text_muted),
+        text_input(st::FIND_PLACEHOLDER, find_q)
             .id(find_input_id())
             .on_input(TranslateMsg::FindQueryChanged)
-            .width(Length::Fixed(210.0))
-            .padding([5, 8])
-            .size(12)
+            .width(Length::Fixed(220.0))
+            .padding([6, 10])
+            .size(theme::TEXT_CONTROL)
             .style(theme::input_style(p)),
-        button(text("Aa").size(11))
-            .padding([4, 7])
+        button(text("Aa").font(theme::FONT_SEMIBOLD).size(theme::TEXT_META))
+            .padding([6, 8])
             .on_press(TranslateMsg::ToggleFindCaseSensitive)
             .style(theme::ghost_btn(p, case_sensitive)),
-        text(badge).size(11).color(p.text_muted),
-        text_input("Thay bằng...", replace_q)
+        text(badge).size(theme::TEXT_META).color(p.text_secondary),
+        text_input(st::REPLACE_PLACEHOLDER, replace_q)
             .on_input(TranslateMsg::ReplaceQueryChanged)
             .on_submit(TranslateMsg::ReplaceNext)
-            .width(Length::Fixed(190.0))
-            .padding([5, 8])
-            .size(12)
+            .width(Length::Fixed(200.0))
+            .padding([6, 10])
+            .size(theme::TEXT_CONTROL)
             .style(theme::input_style(p)),
-        button(text("Thay 1").size(11))
-            .padding([5, 9])
+        button(text(st::BTN_REPLACE_ONE).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+            .padding([6, 11])
             .on_press(TranslateMsg::ReplaceNext)
             .style(theme::subtle_btn(p)),
-        button(text("Thay tất cả").size(11))
-            .padding([5, 9])
+        button(text(st::BTN_REPLACE_ALL).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+            .padding([6, 11])
             .on_press(TranslateMsg::ReplaceAll)
             .style(theme::subtle_btn(p)),
         space::horizontal(),
-        button(Icon::Close.view(13.0, p.text_secondary))
-            .padding([4, 6])
+        button(Icon::Close.view(15.0, p.text_secondary))
+            .padding([5, 7])
             .on_press(TranslateMsg::ToggleFindBar)
             .style(theme::ghost_btn(p, false)),
     ]
@@ -786,7 +805,7 @@ fn view_editor_surface<'a>(
 ) -> Element<'a, TranslateMsg> {
     let p = props.palette;
     let Some(tab) = active_tab else {
-        return container(text("Nhấn + để tạo tab mới.").size(13).color(p.text_muted))
+        return container(text(st::EDITOR_EMPTY_TABS).size(theme::TEXT_BODY).color(p.text_secondary))
             .width(Fill)
             .height(Fill)
             .align_x(Alignment::Center)
@@ -808,7 +827,7 @@ fn view_editor_surface<'a>(
 
     let ed_font = theme::editor_font(props.editor_font_family);
     let base_editor = text_editor(&tab.content)
-        .placeholder("Dán mã nguồn Wikitext hoặc nhập tiêu đề Wiki EN ở thanh bên rồi nhấn Tải EN...")
+        .placeholder(st::EDITOR_PLACEHOLDER)
         .on_action(TranslateMsg::EditorAction)
         .font(ed_font)
         .size(props.editor_font_size)
@@ -934,32 +953,33 @@ fn view_preview_surface<'a>(
     if let Some(err) = props.webview_unavailable {
         return container(
             column![
-                Icon::Alert.view(24.0, p.warning),
-                text("WebView2 Runtime chưa khả dụng trên máy này")
-                    .size(15)
+                Icon::Alert.view(26.0, p.warning),
+                text(st::PREVIEW_WEBVIEW_MISSING_TITLE)
+                    .font(theme::FONT_SEMIBOLD)
+                    .size(theme::TEXT_SECTION_TITLE)
                     .color(p.text_primary),
-                text(err).size(12).color(p.text_secondary),
+                text(err).size(theme::TEXT_CONTROL).color(p.text_secondary),
                 row![
                     button(
                         row![
-                            Icon::ExternalLink.view(13.0, theme::hex(0x09, 0x0d, 0x14)),
-                            text("Mở bản xem trước trên trình duyệt").size(12),
+                            Icon::ExternalLink.view(15.0, theme::hex(0x09, 0x0d, 0x14)),
+                            text(st::PREVIEW_BTN_OPEN_BROWSER).font(theme::FONT_SEMIBOLD).size(theme::TEXT_CONTROL),
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center),
                     )
-                    .padding([8, 14])
+                    .padding([9, 15])
                     .on_press(TranslateMsg::OpenPreviewInBrowser)
                     .style(theme::primary_btn(p)),
-                    button(text("Làm mới HTML (Ctrl+Shift+P)").size(12))
-                        .padding([8, 12])
+                    button(text(st::PREVIEW_BTN_REFRESH_HTML).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
+                        .padding([9, 13])
                         .on_press(TranslateMsg::RefreshPreview)
                         .style(theme::subtle_btn(p)),
                 ]
                 .spacing(8),
             ]
             .spacing(12)
-            .max_width(480),
+            .max_width(520),
         )
         .width(Fill)
         .height(Fill)
@@ -970,13 +990,13 @@ fn view_preview_surface<'a>(
     }
 
     let status_text = if props.preview_loading {
-        "Đang gọi Fandom action=parse để dựng bản xem trước...".to_string()
+        st::PREVIEW_LOADING.to_string()
     } else if let Some(err) = props.preview_error {
-        format!("Lỗi xem trước: {err}")
+        strings::fmt(st::PREVIEW_ERROR, &[("err", err)])
     } else if active_tab.and_then(|t| t.preview_html.as_ref()).is_some() {
-        "Khung xem trước Fandom WebView2 đang hoạt động...".to_string()
+        st::PREVIEW_ACTIVE.to_string()
     } else {
-        "Nhấn Làm mới (Ctrl+Shift+P) để tải bản xem trước HTML Fandom.".to_string()
+        st::PREVIEW_IDLE.to_string()
     };
 
     canvas(PreviewAnchor {
@@ -1007,22 +1027,36 @@ fn view_status_bar<'a>(
         p.text_muted
     };
     let bot_label = if props.bot_configured {
-        format!("Bot: {}", props.bot_user)
+        strings::fmt(st::STATUS_BOT_CONFIGURED, &[("user", props.bot_user)])
     } else {
-        "Chưa cấu hình BotPassword".to_string()
+        st::STATUS_BOT_MISSING.to_string()
     };
 
     let saved_label = if props.last_saved_time.is_empty() {
-        "Tự động lưu sẵn sàng".to_string()
+        st::STATUS_AUTOSAVE_READY.to_string()
     } else {
-        format!("Đã lưu phiên {}", props.last_saved_time)
+        strings::fmt(st::STATUS_SAVED_AT, &[("time", props.last_saved_time)])
     };
 
     let preview_label = match props.preview_mode {
-        PreviewMode::EditorOnly => "Soạn thảo",
-        PreviewMode::Split => "Chia đôi (WebView2)",
-        PreviewMode::PreviewOnly => "Xem trước (WebView2)",
+        PreviewMode::EditorOnly => st::STATUS_MODE_EDITOR,
+        PreviewMode::Split => st::STATUS_MODE_SPLIT,
+        PreviewMode::PreviewOnly => st::STATUS_MODE_PREVIEW,
     };
+
+    let line_s = line.to_string();
+    let total_s = total_lines.to_string();
+    let col_s = col.to_string();
+    let chars_s = chars.to_string();
+    let cursor_lbl = strings::fmt(
+        st::STATUS_CURSOR,
+        &[
+            ("line", &line_s),
+            ("total", &total_s),
+            ("col", &col_s),
+            ("chars", &chars_s),
+        ],
+    );
 
     let bar = row![
         button(
@@ -1041,7 +1075,7 @@ fn view_status_bar<'a>(
         space::horizontal(),
         text(preview_label).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.accent),
         text("·").size(theme::TEXT_META).color(p.text_muted),
-        text(format!("Dòng {line}/{total_lines}, Cột {col} · {chars} ký tự"))
+        text(cursor_lbl)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
     ]
@@ -1065,13 +1099,15 @@ pub fn view_queue_modal<'a>(
     queue: &'a [String],
     queue_index: i32,
 ) -> Element<'a, TranslateMsg> {
+    let q_cnt = queue.len().to_string();
     let header = row![
-        Icon::List.view(17.0, p.accent),
-        text(format!("Hàng đợi dịch nhiều bài ({})", queue.len()))
-            .size(15)
+        Icon::List.view(18.0, p.accent),
+        text(strings::fmt(st::QUEUE_MODAL_TITLE, &[("count", &q_cnt)]))
+            .font(theme::FONT_BOLD)
+            .size(theme::TEXT_MODAL_TITLE)
             .color(p.text_primary),
         space::horizontal(),
-        button(Icon::Close.view(15.0, p.text_secondary))
+        button(Icon::Close.view(16.0, p.text_secondary))
             .padding(6)
             .on_press(TranslateMsg::CloseQueueModal)
             .style(theme::ghost_btn(p, false)),
@@ -1080,17 +1116,17 @@ pub fn view_queue_modal<'a>(
     .align_y(Alignment::Center);
 
     let paste_box = text_editor(input)
-        .placeholder("Dán danh sách tên bài viết, link Fandom (/wiki/...), [[Wikilink]], Markdown link hoặc dòng Navbox ngăn cách bằng • / · / ;")
+        .placeholder(st::QUEUE_MODAL_PLACEHOLDER)
         .on_action(TranslateMsg::QueueInputAction)
-        .height(Length::Fixed(110.0))
-        .padding([8, 10])
-        .size(12)
+        .height(Length::Fixed(120.0))
+        .padding([9, 11])
+        .size(theme::TEXT_CONTROL)
         .style(theme::text_editor_style(p));
 
-    let mut list_col = column![].spacing(3);
+    let mut list_col = column![].spacing(4);
     if queue.is_empty() {
         list_col = list_col.push(
-            container(text("Hàng đợi hiện đang trống.").size(12).color(p.text_muted))
+            container(text(st::QUEUE_MODAL_EMPTY).size(theme::TEXT_BODY).color(p.text_secondary))
                 .padding([18, 6]),
         );
     } else {
@@ -1131,18 +1167,18 @@ pub fn view_queue_modal<'a>(
             header,
             paste_box,
             row![
-                button(text("Thêm vào hàng đợi").size(12))
-                    .padding([6, 12])
+                button(text(st::QUEUE_BTN_APPEND).font(theme::FONT_SEMIBOLD).size(theme::TEXT_CONTROL))
+                    .padding([7, 13])
                     .on_press(TranslateMsg::AppendQueueFromInput)
                     .style(theme::primary_btn(p)),
-                button(text("Xóa hết hàng đợi").size(12))
-                    .padding([6, 12])
+                button(text(st::QUEUE_BTN_CLEAR).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
+                    .padding([7, 13])
                     .on_press_maybe((!queue.is_empty()).then_some(TranslateMsg::ClearQueue))
                     .style(theme::danger_btn(p)),
                 space::horizontal(),
-                text("Bấm tên bài bên dưới để tải ngay")
-                    .size(11)
-                    .color(p.text_muted),
+                text(st::QUEUE_HINT_CLICK)
+                    .size(theme::TEXT_META)
+                    .color(p.text_secondary),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1188,10 +1224,13 @@ pub fn view_publish_modal<'a>(
     publish_feedback: Option<&'a (bool, String)>,
 ) -> Element<'a, TranslateMsg> {
     let header = row![
-        Icon::Upload.view(17.0, p.accent),
-        text("Xuất bản lên Fandom Wiki VI").size(15).color(p.text_primary),
+        Icon::Upload.view(18.0, p.accent),
+        text(st::PUBLISH_MODAL_TITLE)
+            .font(theme::FONT_BOLD)
+            .size(theme::TEXT_MODAL_TITLE)
+            .color(p.text_primary),
         space::horizontal(),
-        button(Icon::Close.view(15.0, p.text_secondary))
+        button(Icon::Close.view(16.0, p.text_secondary))
             .padding(6)
             .on_press(TranslateMsg::ClosePublishModal)
             .style(theme::ghost_btn(p, false)),
@@ -1200,8 +1239,8 @@ pub fn view_publish_modal<'a>(
     .align_y(Alignment::Center);
 
     let check_banner: Element<'a, TranslateMsg> = if checking_page {
-        container(text("Đang kiểm tra trạng thái trang trên Wiki VI...").size(12).color(p.text_secondary))
-            .padding([9, 12])
+        container(text(st::PUBLISH_CHECKING).size(theme::TEXT_CONTROL).color(p.text_secondary))
+            .padding([10, 13])
             .width(Fill)
             .style(theme::pill_badge_style(p.bg_elevated, p.border, p.text_secondary))
             .into()
@@ -1209,45 +1248,46 @@ pub fn view_publish_modal<'a>(
         if chk.check_failed {
             container(
                 row![
-                    Icon::Alert.view(14.0, p.warning),
-                    text("Không kiểm tra được trang trước khi đăng (vẫn có thể thử xuất bản).")
-                        .size(12)
+                    Icon::Alert.view(15.0, p.warning),
+                    text(st::PUBLISH_CHECK_FAILED)
+                        .size(theme::TEXT_CONTROL)
                         .color(p.warning),
                 ]
                 .spacing(8),
             )
-            .padding([9, 12])
+            .padding([10, 13])
             .width(Fill)
             .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning))
             .into()
         } else if chk.exists {
-            let ts = chk.base_timestamp.as_deref().unwrap_or("không rõ");
+            let ts = chk
+                .base_timestamp
+                .as_deref()
+                .unwrap_or(st::PUBLISH_PAGE_UNKNOWN_TS);
             container(
                 row![
-                    Icon::Alert.view(14.0, p.warning),
-                    text(format!(
-                        "Trang ĐÃ TỒN TẠI trên Wiki VI (bản sửa cuối: {ts}). Sẽ gửi kèm basetimestamp chống ghi đè xung đột."
-                    ))
-                    .size(12)
-                    .color(p.warning),
+                    Icon::Alert.view(15.0, p.warning),
+                    text(strings::fmt(st::PUBLISH_PAGE_EXISTS, &[("ts", ts)]))
+                        .size(theme::TEXT_CONTROL)
+                        .color(p.warning),
                 ]
                 .spacing(8),
             )
-            .padding([9, 12])
+            .padding([10, 13])
             .width(Fill)
             .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning))
             .into()
         } else {
             container(
                 row![
-                    Icon::Check.view(14.0, p.success),
-                    text("Trang CHƯA TỒN TẠI — sẽ tạo mới bài viết trên Wiki VI.")
-                        .size(12)
+                    Icon::Check.view(15.0, p.success),
+                    text(st::PUBLISH_PAGE_NEW)
+                        .size(theme::TEXT_CONTROL)
                         .color(p.success),
                 ]
                 .spacing(8),
             )
-            .padding([9, 12])
+            .padding([10, 13])
             .width(Fill)
             .style(theme::pill_badge_style(p.success_soft, p.success, p.success))
             .into()
@@ -1259,30 +1299,44 @@ pub fn view_publish_modal<'a>(
     let mut body = column![
         header,
         row![
-            text("Wiki đích:").size(12).color(p.text_muted),
-            text(format!("{} · {}", game.to_uppercase(), if title_vi.trim().is_empty() { "(chưa nhập tiêu đề VI)" } else { title_vi.trim() }))
-                .size(12)
-                .color(p.text_primary),
+            text(st::PUBLISH_TARGET_LABEL).size(theme::TEXT_CONTROL).color(p.text_secondary),
+            text(format!(
+                "{} · {}",
+                game.to_uppercase(),
+                if title_vi.trim().is_empty() {
+                    st::PUBLISH_NO_VI_TITLE
+                } else {
+                    title_vi.trim()
+                }
+            ))
+            .font(theme::FONT_MEDIUM)
+            .size(theme::TEXT_CONTROL)
+            .color(p.text_primary),
         ]
         .spacing(8),
         row![
-            text("Tài khoản Bot:").size(12).color(p.text_muted),
-            text(if bot_configured { bot_user } else { "Chưa cấu hình (mở Cài đặt -> BotPassword)" })
-                .size(12)
-                .color(if bot_configured { p.success } else { p.danger }),
+            text(st::PUBLISH_BOT_LABEL).size(theme::TEXT_CONTROL).color(p.text_secondary),
+            text(if bot_configured {
+                bot_user
+            } else {
+                st::PUBLISH_BOT_UNCONFIGURED
+            })
+            .font(theme::FONT_MEDIUM)
+            .size(theme::TEXT_CONTROL)
+            .color(if bot_configured { p.success } else { p.danger }),
         ]
         .spacing(8),
         check_banner,
         column![
-            text("Tóm tắt chỉnh sửa (Edit summary)").size(12).color(p.text_secondary),
-            text_input("Xuất bản bởi Ether Editor", summary)
+            text(st::PUBLISH_SUMMARY_LABEL).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary),
+            text_input(st::PUBLISH_SUMMARY_DEFAULT, summary)
                 .on_input(TranslateMsg::PublishSummaryChanged)
                 .on_submit(TranslateMsg::ConfirmPublish)
-                .padding([8, 10])
-                .size(13)
+                .padding([9, 12])
+                .size(theme::TEXT_BODY)
                 .style(theme::input_style(p)),
         ]
-        .spacing(5),
+        .spacing(6),
     ]
     .spacing(12);
 
@@ -1294,11 +1348,11 @@ pub fn view_publish_modal<'a>(
         };
         body = body.push(
             container(
-                row![icon.view(14.0, col), text(msg.as_str()).size(12).color(col)]
+                row![icon.view(15.0, col), text(msg.as_str()).size(theme::TEXT_CONTROL).color(col)]
                     .spacing(8)
                     .align_y(Alignment::Center),
             )
-            .padding([9, 12])
+            .padding([10, 13])
             .width(Fill)
             .style(theme::pill_badge_style(bg, col, col)),
         );
@@ -1307,19 +1361,27 @@ pub fn view_publish_modal<'a>(
     let can_publish = bot_configured && !title_vi.trim().is_empty() && !publishing && !checking_page;
     body = body.push(
         row![
-            button(text("Cài đặt BotPassword").size(12))
-                .padding([7, 12])
+            button(text(st::PUBLISH_BTN_BOT_SETTINGS).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
+                .padding([8, 13])
                 .on_press(TranslateMsg::OpenBotSettings)
                 .style(theme::ghost_btn(p, false)),
             space::horizontal(),
-            button(text("Đóng").size(12))
-                .padding([7, 14])
+            button(text(sc::CLOSE).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
+                .padding([8, 15])
                 .on_press(TranslateMsg::ClosePublishModal)
                 .style(theme::subtle_btn(p)),
-            button(text(if publishing { "Đang xuất bản..." } else { "Xác nhận xuất bản" }).size(12))
-                .padding([7, 16])
-                .on_press_maybe(can_publish.then_some(TranslateMsg::ConfirmPublish))
-                .style(theme::primary_btn(p)),
+            button(
+                text(if publishing {
+                    st::PUBLISH_BTN_PUBLISHING
+                } else {
+                    st::PUBLISH_BTN_CONFIRM
+                })
+                .font(theme::FONT_SEMIBOLD)
+                .size(theme::TEXT_CONTROL),
+            )
+            .padding([8, 17])
+            .on_press_maybe(can_publish.then_some(TranslateMsg::ConfirmPublish))
+            .style(theme::primary_btn(p)),
         ]
         .spacing(8)
         .align_y(Alignment::Center),

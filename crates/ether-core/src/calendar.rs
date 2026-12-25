@@ -342,13 +342,19 @@ impl FandomCalendarService {
                 events.push(make_event(
                     game_id,
                     game_name,
-                    format!("Cập nhật {game_name} {ver_name}"),
+                    crate::strings::fmt(
+                        crate::strings::core_calendar::UPDATE_TITLE,
+                        &[("game", game_name), ("version", ver_name)],
+                    ),
                     "update",
                     rel_date,
                     "06:00",
                     "#38bdf8",
                     "Update",
-                    format!("Bảo trì và mở máy chủ phiên bản {ver_name} cho {game_name}"),
+                    crate::strings::fmt(
+                        crate::strings::core_calendar::UPDATE_DETAILS,
+                        &[("game", game_name), ("version", ver_name)],
+                    ),
                 ));
 
                 let live_date = if game_id == "genshin" && ver_name == "7.1" {
@@ -365,13 +371,19 @@ impl FandomCalendarService {
                 events.push(make_event(
                     game_id,
                     game_name,
-                    format!("Livestream Đặc Biệt {game_name} {ver_name}"),
+                    crate::strings::fmt(
+                        crate::strings::core_calendar::LIVESTREAM_TITLE,
+                        &[("game", game_name), ("version", ver_name)],
+                    ),
                     "livestream",
                     live_date,
                     "19:30",
                     "#f43f5e",
                     "Livestream",
-                    format!("Phát sóng trực tiếp giới thiệu phiên bản {ver_name} ({game_name})"),
+                    crate::strings::fmt(
+                        crate::strings::core_calendar::LIVESTREAM_DETAILS,
+                        &[("game", game_name), ("version", ver_name)],
+                    ),
                 ));
             }
         }
@@ -487,11 +499,17 @@ impl FandomCalendarService {
                 if !has_update {
                     let prev_ver = decrement_minor_version(active_ver);
                     let title = match prev_ver {
-                        Some(pv) => format!("Kết thúc {gname} {pv}"),
-                        None => format!("Kết thúc phiên bản trước {gname}"),
+                        Some(pv) => crate::strings::fmt(
+                            crate::strings::core_calendar::VERSION_END_TITLE,
+                            &[("game", gname), ("version", &pv)],
+                        ),
+                        None => crate::strings::fmt(
+                            crate::strings::core_calendar::VERSION_END_PREV_TITLE,
+                            &[("game", gname)],
+                        ),
                     };
                     let ver_label = if active_ver.is_empty() {
-                        "mới"
+                        crate::strings::core_calendar::VERSION_NEW_FALLBACK
                     } else {
                         active_ver
                     };
@@ -504,7 +522,10 @@ impl FandomCalendarService {
                         "23:59",
                         "#f59e0b",
                         "Update",
-                        format!("Ngày cuối phiên bản trước khi cập nhật {ver_label}"),
+                        crate::strings::fmt(
+                            crate::strings::core_calendar::VERSION_END_DETAILS,
+                            &[("version", ver_label)],
+                        ),
                     ));
                 }
             }
@@ -545,18 +566,26 @@ impl FandomCalendarService {
                     && e.event_type.eq_ignore_ascii_case("update")
                     && e.matches_date(end_ver_date)
             }) {
-                let next_lbl = next_ver.as_deref().unwrap_or("mới");
+                let next_lbl = next_ver
+                    .as_deref()
+                    .unwrap_or(crate::strings::core_calendar::VERSION_NEW_FALLBACK);
                 events.push(make_event(
                     gid,
                     gname,
-                    format!("Kết thúc {gname} {active_ver}").trim().to_string(),
+                    crate::strings::fmt(
+                        crate::strings::core_calendar::VERSION_END_TITLE,
+                        &[("game", gname), ("version", active_ver)],
+                    )
+                    .trim()
+                    .to_string(),
                     "update",
                     end_ver_date,
                     "23:59",
                     "#f59e0b",
                     "Update",
-                    format!(
-                        "Ngày cuối phiên bản {active_ver} (trước ngày bảo trì cập nhật {next_lbl})"
+                    crate::strings::fmt(
+                        crate::strings::core_calendar::VERSION_END_ACTIVE_DETAILS,
+                        &[("active", active_ver), ("next", next_lbl)],
                     ),
                 ));
             }
@@ -567,16 +596,23 @@ impl FandomCalendarService {
                     && e.matches_date(update_date)
             }) {
                 let title = match &next_ver {
-                    Some(nv) => format!("Cập nhật {gname} {nv}"),
-                    None => format!("Cập nhật {gname}"),
+                    Some(nv) => crate::strings::fmt(
+                        crate::strings::core_calendar::UPDATE_TITLE,
+                        &[("game", gname), ("version", nv)],
+                    ),
+                    None => crate::strings::fmt(
+                        crate::strings::core_calendar::UPDATE_TITLE_NO_VER,
+                        &[("game", gname)],
+                    ),
                 };
                 let details = if let Some(bpe) = bp_end {
-                    format!(
-                        "Cập nhật phiên bản mới (sau khi kết thúc Battle Pass {} + 2 ngày)",
-                        bpe.format("%d/%m/%Y")
+                    let dt = bpe.format("%d/%m/%Y").to_string();
+                    crate::strings::fmt(
+                        crate::strings::core_calendar::UPDATE_AFTER_BP_DETAILS,
+                        &[("ver", &dt)],
                     )
                 } else {
-                    "Cập nhật phiên bản mới (theo lịch phát hành kế tiếp)".to_string()
+                    crate::strings::core_calendar::UPDATE_NEXT_SCHEDULE_DETAILS.to_string()
                 };
                 events.push(make_event(
                     gid,
@@ -607,7 +643,7 @@ impl FandomCalendarService {
                             .get("title")
                             .and_then(|v| v.as_str())
                             .filter(|s| !s.is_empty())
-                            .unwrap_or("Bài viết")
+                            .unwrap_or(crate::strings::core_calendar::ARTICLE_FALLBACK)
                             .to_string();
                         by_date.entry(d).or_default().push(title);
                     }
@@ -632,7 +668,9 @@ impl FandomCalendarService {
                             let stem = p
                                 .file_stem()
                                 .map(|s| s.to_string_lossy().to_string())
-                                .unwrap_or_else(|| "Bài viết".to_string());
+                                .unwrap_or_else(|| {
+                                    crate::strings::core_calendar::ARTICLE_FALLBACK.to_string()
+                                });
                             by_date.entry(dt.date_naive()).or_default().push(stem);
                         }
                     }
@@ -645,18 +683,23 @@ impl FandomCalendarService {
             if count == 0 {
                 continue;
             }
+            let count_s = count.to_string();
+            let list_s = titles.join(", ");
             events.push(make_event(
                 "all",
-                "Tự viết & Tải lên",
-                format!("Đã tải lên/lưu {count} bài viết"),
+                crate::strings::core_calendar::UPLOAD_GAME_NAME,
+                crate::strings::fmt(
+                    crate::strings::core_calendar::UPLOAD_TITLE,
+                    &[("count", &count_s)],
+                ),
                 "activity",
                 date,
                 "",
                 "#10b981",
                 "Activity",
-                format!(
-                    "Bạn đã bấm xác nhận tải lên/lưu {count} bài: {}",
-                    titles.join(", ")
+                crate::strings::fmt(
+                    crate::strings::core_calendar::UPLOAD_DETAILS,
+                    &[("count", &count_s), ("list", &list_s)],
                 ),
             ));
         }

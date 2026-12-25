@@ -347,7 +347,7 @@ fn fandom_api_and_calendar_parsers() {
     let res = parse_mediawiki_recent_changes_json(rc_json, Some("2026-01-01T10:00:00Z"));
     assert_eq!(res.changes.len(), 1);
     assert_eq!(res.changes[0].title, "Page 2");
-    assert_eq!(res.changes[0].safe_comment(), "Không có tóm tắt chỉnh sửa");
+    assert_eq!(res.changes[0].safe_comment(), ether_core::strings::core_fandom::RC_NO_SUMMARY);
 
     let wt_json = r#"{"query":{"pages":{"123":{"revisions":[{"slots":{"main":{"*":"== Hello =="}}}]}}}}"#;
     assert_eq!(
@@ -622,4 +622,31 @@ fn wikitext_tokenizer_never_panics_on_multibyte_utf8_byte_9() {
             }
         }
     }
+}
+
+#[test]
+fn strings_toml_catalog_validation_and_fmt() {
+    use ether_core::strings;
+
+    assert!(
+        strings::ALL_ENTRIES.len() >= 250,
+        "Expected full strings.toml catalog, got {}",
+        strings::ALL_ENTRIES.len()
+    );
+    for (sec, key, val) in strings::ALL_ENTRIES {
+        if *sec == "settings" && *key == "footer_dpapi_note" {
+            continue;
+        }
+        assert!(!val.is_empty(), "Empty string value at [{sec}].{key}");
+    }
+
+    assert_eq!(
+        strings::fmt("Đã nhập xong {count} mục cho {game}.", &[("game", "HSR"), ("count", "42")]),
+        "Đã nhập xong 42 mục cho HSR."
+    );
+    // Unmatched braces (such as Wikitext templates) pass through untouched.
+    assert_eq!(
+        strings::fmt("Chưa thấy {{Other Languages}} ở {tab}", &[("tab", "Kafka")]),
+        "Chưa thấy {{Other Languages}} ở Kafka"
+    );
 }

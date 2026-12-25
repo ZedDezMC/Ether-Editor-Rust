@@ -13,14 +13,9 @@ use crate::rules::{
     is_dialogue_line,
 };
 use crate::session::AssistantState;
+use crate::strings;
 
-pub const DEFAULT_BULK_PROSE_PROMPT: &str = "\
-Bạn là biên tập viên Wiki Fandom tiếng Việt chuyên nghiệp cho game HoYoverse (Honkai: Star Rail, Genshin Impact, Zenless Zone Zero).\n\
-Hãy dịch các đoạn văn bản tiếng Anh đánh số [1], [2], ... bên dưới sang tiếng Việt tự nhiên, sát văn phong trong game.\n\
-Quy tắc bắt buộc:\n\
-1. Giữ nguyên định dạng đánh số [1], [2], ... ở đầu mỗi dòng.\n\
-2. Giữ nguyên tuyệt đối mọi cú pháp Wikitext: [[Wikilink]], {{Template}}, <ref>...</ref>, <br />, '''in đậm''', ''in nghiêng'', &mdash;.\n\
-3. Không thêm lời giải thích, chỉ trả về danh sách các dòng đã dịch.";
+pub const DEFAULT_BULK_PROSE_PROMPT: &str = strings::core_assistant::DEFAULT_BULK_PROSE_PROMPT;
 
 #[derive(Debug, Clone)]
 pub struct WikilinkEntry {
@@ -466,7 +461,7 @@ fn scan_structured_lines(
             let applied = existing_state.is_some_and(|s| s.prose_applied.contains(&(line_num as i32)));
             prose.push(ProseEntry {
                 line_number: line_num,
-                category: "Đoạn văn".to_string(),
+                category: strings::core_assistant::CATEGORY_PARAGRAPH.to_string(),
                 raw_line: raw_line.to_string(),
                 source_text: tr.to_string(),
                 draft_vi: saved,
@@ -803,13 +798,13 @@ pub fn build_bulk_prose_prompt(
     let mut out = String::from(header);
 
     if !glossary_hints.is_empty() {
-        out.push_str("\n\nThuật ngữ bắt buộc dùng đúng:\n");
+        out.push_str(strings::core_assistant::BULK_GLOSSARY_HEADER);
         for (en, vi) in glossary_hints.iter().take(40) {
             out.push_str(&format!("- {en} => {vi}\n"));
         }
     }
 
-    out.push_str("\n--- VĂN BẢN CẦN DỊCH ---\n");
+    out.push_str(strings::core_assistant::BULK_TEXT_HEADER);
     for (idx, p) in prose.iter().enumerate() {
         out.push_str(&format!("[{}] {}\n", idx + 1, p.source_text));
     }

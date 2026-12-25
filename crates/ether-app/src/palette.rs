@@ -1,6 +1,8 @@
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Fill, Length};
 
+use ether_core::strings::{self, palette as sp};
+
 use crate::icons::Icon;
 use crate::theme::{self, Palette};
 
@@ -47,208 +49,208 @@ pub struct CommandItem {
 pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: CommandId::GoHome,
-        label: "Chuyển tới Trang chủ",
-        category: "Điều hướng",
+        label: sp::CMD_GO_HOME,
+        category: sp::CAT_NAVIGATION,
         keywords: "home dashboard trang chu tong quan",
         shortcut: "Ctrl+1",
         icon: Icon::Home,
     },
     CommandItem {
         id: CommandId::GoTranslate,
-        label: "Chuyển tới Không gian Dịch thuật",
-        category: "Điều hướng",
+        label: sp::CMD_GO_TRANSLATE,
+        category: sp::CAT_NAVIGATION,
         keywords: "translate editor wikitext dich thuat soan thao",
         shortcut: "Ctrl+2",
         icon: Icon::Translate,
     },
     CommandItem {
         id: CommandId::OpenSettingsSystem,
-        label: "Mở Cài đặt hệ thống",
-        category: "Cài đặt",
+        label: sp::CMD_OPEN_SETTINGS_SYSTEM,
+        category: sp::CAT_SETTINGS,
         keywords: "settings preferences font autosave discord rpc cai dat",
         shortcut: "Ctrl+,",
         icon: Icon::Settings,
     },
     CommandItem {
         id: CommandId::OpenSettingsBot,
-        label: "Cấu hình Fandom BotPassword",
-        category: "Fandom Wiki",
+        label: sp::CMD_OPEN_SETTINGS_BOT,
+        category: sp::CAT_FANDOM,
         keywords: "bot password publish login fandom wiki dang bai xac thuc",
         shortcut: "",
         icon: Icon::Key,
     },
     CommandItem {
         id: CommandId::ToggleTheme,
-        label: "Chuyển giao diện Sáng / Tối",
-        category: "Giao diện",
+        label: sp::CMD_TOGGLE_THEME,
+        category: sp::CAT_APPEARANCE,
         keywords: "theme dark light appearance giao dien sang toi",
         shortcut: "Ctrl+Shift+T",
         icon: Icon::Sun,
     },
     CommandItem {
         id: CommandId::RefreshDashboard,
-        label: "Làm mới Thống kê Wiki & Lịch sự kiện",
-        category: "Dữ liệu",
+        label: sp::CMD_REFRESH_DASHBOARD,
+        category: sp::CAT_DATA,
         keywords: "refresh reload stats calendar chart lam moi thong ke lich",
         shortcut: "F5",
         icon: Icon::Refresh,
     },
     CommandItem {
         id: CommandId::CheckGameUpdates,
-        label: "Kiểm tra bản cập nhật TextMap (Dimbreath Git)",
-        category: "Dữ liệu game",
+        label: sp::CMD_CHECK_GAME_UPDATES,
+        category: sp::CAT_GAME_DATA,
         keywords: "update version git dimbreath check kiem tra cap nhat",
         shortcut: "",
         icon: Icon::Database,
     },
     CommandItem {
         id: CommandId::DownloadGenshin,
-        label: "Tải & Nhập dữ liệu Genshin Impact",
-        category: "Dữ liệu game",
+        label: sp::CMD_DOWNLOAD_GENSHIN,
+        category: sp::CAT_GAME_DATA,
         keywords: "download import genshin impact gi tai du lieu",
         shortcut: "",
         icon: Icon::Download,
     },
     CommandItem {
         id: CommandId::DownloadHsr,
-        label: "Tải & Nhập dữ liệu Honkai: Star Rail",
-        category: "Dữ liệu game",
+        label: sp::CMD_DOWNLOAD_HSR,
+        category: sp::CAT_GAME_DATA,
         keywords: "download import honkai star rail hsr tai du lieu",
         shortcut: "",
         icon: Icon::Download,
     },
     CommandItem {
         id: CommandId::DownloadZzz,
-        label: "Tải & Nhập dữ liệu Zenless Zone Zero",
-        category: "Dữ liệu game",
+        label: sp::CMD_DOWNLOAD_ZZZ,
+        category: sp::CAT_GAME_DATA,
         keywords: "download import zenless zone zero zzz tai du lieu",
         shortcut: "",
         icon: Icon::Download,
     },
     CommandItem {
         id: CommandId::JumpCalendarToday,
-        label: "Lịch sự kiện: Quay về Hôm nay",
-        category: "Lịch",
+        label: sp::CMD_JUMP_CALENDAR_TODAY,
+        category: sp::CAT_CALENDAR,
         keywords: "calendar today hom nay lich su kien",
         shortcut: "",
         icon: Icon::Calendar,
     },
     CommandItem {
         id: CommandId::NewTab,
-        label: "Tạo tab soạn thảo mới",
-        category: "Dịch thuật",
+        label: sp::CMD_NEW_TAB,
+        category: sp::CAT_TRANSLATE,
         keywords: "new tab tao tab moi editor",
         shortcut: "Ctrl+N",
         icon: Icon::Plus,
     },
     CommandItem {
         id: CommandId::SaveActiveTab,
-        label: "Lưu bài viết đang mở",
-        category: "Dịch thuật",
+        label: sp::CMD_SAVE_ACTIVE_TAB,
+        category: sp::CAT_TRANSLATE,
         keywords: "save file luu bai viet json",
         shortcut: "Ctrl+S",
         icon: Icon::Save,
     },
     CommandItem {
         id: CommandId::FetchWikiEn,
-        label: "Tải mã nguồn bài viết từ Wiki EN",
-        category: "Fandom Wiki",
+        label: sp::CMD_FETCH_WIKI_EN,
+        category: sp::CAT_FANDOM,
         keywords: "fetch download wiki en tai bai viet ma nguon",
         shortcut: "",
         icon: Icon::Download,
     },
     CommandItem {
         id: CommandId::OpenPublishModal,
-        label: "Xuất bản bài viết lên Wiki VI (BotPassword)",
-        category: "Fandom Wiki",
+        label: sp::CMD_OPEN_PUBLISH_MODAL,
+        category: sp::CAT_FANDOM,
         keywords: "publish upload dang bai xuat ban wiki vi bot",
         shortcut: "Ctrl+Shift+U",
         icon: Icon::Upload,
     },
     CommandItem {
         id: CommandId::OpenQueueModal,
-        label: "Mở Hàng đợi dịch nhiều bài (Navbox / URL)",
-        category: "Dịch thuật",
+        label: sp::CMD_OPEN_QUEUE_MODAL,
+        category: sp::CAT_TRANSLATE,
         keywords: "queue batch navbox hang doi dich nhieu bai",
         shortcut: "",
         icon: Icon::List,
     },
     CommandItem {
         id: CommandId::ToggleFindBar,
-        label: "Tìm kiếm & Thay thế trong trình soạn thảo",
-        category: "Soạn thảo",
+        label: sp::CMD_TOGGLE_FIND_BAR,
+        category: sp::CAT_EDITOR,
         keywords: "find replace search tim kiem thay the",
         shortcut: "Ctrl+F",
         icon: Icon::Search,
     },
     CommandItem {
         id: CommandId::PreviewModeSplit,
-        label: "Xem trước Fandom: Chế độ Chia đôi (Editor | Preview)",
-        category: "Xem trước",
+        label: sp::CMD_PREVIEW_SPLIT,
+        category: sp::CAT_PREVIEW,
         keywords: "preview split side by side chia doi xem truoc fandom",
         shortcut: "",
         icon: Icon::Columns,
     },
     CommandItem {
         id: CommandId::PreviewModeFull,
-        label: "Xem trước Fandom: Chế độ Toàn khung",
-        category: "Xem trước",
+        label: sp::CMD_PREVIEW_FULL,
+        category: sp::CAT_PREVIEW,
         keywords: "preview full toggle xem truoc toan khung fandom",
         shortcut: "",
         icon: Icon::Eye,
     },
     CommandItem {
         id: CommandId::PreviewModeEditor,
-        label: "Đóng Xem trước, quay về Soạn thảo toàn khung",
-        category: "Xem trước",
+        label: sp::CMD_PREVIEW_EDITOR,
+        category: sp::CAT_PREVIEW,
         keywords: "editor only dong xem truoc soan thao",
         shortcut: "",
         icon: Icon::Translate,
     },
     CommandItem {
         id: CommandId::RefreshPreview,
-        label: "Làm mới bản Xem trước Fandom (action=parse)",
-        category: "Xem trước",
+        label: sp::CMD_REFRESH_PREVIEW,
+        category: sp::CAT_PREVIEW,
         keywords: "refresh preview parse lam moi xem truoc",
         shortcut: "Ctrl+Shift+P",
         icon: Icon::Refresh,
     },
     CommandItem {
         id: CommandId::ToggleSidebar,
-        label: "Ẩn / Hiện thanh bên Dịch thuật",
-        category: "Giao diện",
+        label: sp::CMD_TOGGLE_SIDEBAR,
+        category: sp::CAT_APPEARANCE,
         keywords: "sidebar toggle an hien thanh ben",
         shortcut: "Ctrl+B",
         icon: Icon::Sidebar,
     },
     CommandItem {
         id: CommandId::ToggleAssistant,
-        label: "Mở / Đóng Trợ lý dịch (Auto, Interwiki, Prose)",
-        category: "Trợ lý dịch",
+        label: sp::CMD_TOGGLE_ASSISTANT,
+        category: sp::CAT_ASSISTANT,
         keywords: "assistant tro ly dich wikilink infobox template prose pill",
         shortcut: "Ctrl+Shift+A",
         icon: Icon::Sparkles,
     },
     CommandItem {
         id: CommandId::ToggleLookupDrawer,
-        label: "Mở / Đóng Ngăn Tra cứu (CSDL, Từ điển ưu tiên, Gom cụm)",
-        category: "Tra cứu",
+        label: sp::CMD_TOGGLE_LOOKUP_DRAWER,
+        category: sp::CAT_LOOKUP,
         keywords: "lookup db sqlite glossary dictionary bulk prompt tra cuu tu dien gom cum",
         shortcut: "Ctrl+L",
         icon: Icon::Book,
     },
     CommandItem {
         id: CommandId::CheckAppUpdate,
-        label: "Kiểm tra cập nhật ứng dụng (GitHub Releases)",
-        category: "Hệ thống",
+        label: sp::CMD_CHECK_APP_UPDATE,
+        category: sp::CAT_SYSTEM,
         keywords: "update release github version cap nhat ung dung",
         shortcut: "",
         icon: Icon::Download,
     },
     CommandItem {
         id: CommandId::OpenShortcutsModal,
-        label: "Xem danh sách phím tắt bàn phím",
-        category: "Trợ giúp",
+        label: sp::CMD_OPEN_SHORTCUTS_MODAL,
+        category: sp::CAT_HELP,
         keywords: "shortcuts help keymap phim tat tro giup f1",
         shortcut: "F1",
         icon: Icon::Keyboard,
@@ -318,7 +320,7 @@ pub fn view_palette<'a, M: Clone + 'static>(
 
     let search_bar = row![
         Icon::Search.view(18.0, p.text_secondary),
-        text_input("Gõ lệnh (vd: cai dat, publish, theme, hsr)...", query)
+        text_input(sp::SEARCH_PLACEHOLDER, query)
             .id(palette_input_id())
             .on_input(on_input)
             .on_submit(on_submit)
@@ -337,7 +339,7 @@ pub fn view_palette<'a, M: Clone + 'static>(
     if matches.is_empty() {
         list_col = list_col.push(
             container(
-                text("Không tìm thấy lệnh khớp. Thử từ khóa khác như \"theme\", \"settings\", \"hsr\".")
+                text(sp::EMPTY_MATCHES)
                     .size(theme::TEXT_BODY)
                     .color(p.text_secondary),
             )
@@ -387,12 +389,13 @@ pub fn view_palette<'a, M: Clone + 'static>(
         }
     }
 
+    let cnt_s = matches.len().to_string();
     let footer = row![
-        text("↑↓ Di chuyển   Enter Thực thi   Esc Đóng")
+        text(sp::FOOTER_HINTS)
             .size(theme::TEXT_META)
             .color(p.text_secondary),
         space::horizontal(),
-        text(format!("{} lệnh", matches.len()))
+        text(strings::fmt(sp::FOOTER_COUNT, &[("count", &cnt_s)]))
             .font(theme::FONT_MEDIUM)
             .size(theme::TEXT_META)
             .color(p.text_secondary),

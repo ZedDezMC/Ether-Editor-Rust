@@ -7,6 +7,7 @@ use reqwest::Client;
 use serde_json::Value;
 
 use crate::download::is_version_newer;
+use crate::strings;
 
 pub const DEFAULT_GITHUB_REPO: &str = "AcidCarbonic/EtherEditor";
 pub const RELEASES_FALLBACK_URL: &str = "https://github.com/AcidCarbonic/EtherEditor/releases";
@@ -39,16 +40,17 @@ pub async fn check_latest_release(
         .header("User-Agent", "EtherEditor")
         .send()
         .await
-        .map_err(|e| format!("Không thể kiểm tra cập nhật: {e}"))?;
+        .map_err(|e| strings::fmt(strings::core_updater::CHECK_FAILED, &[("err", &e.to_string())]))?;
 
     if !resp.status().is_success() {
-        return Err(format!("GitHub API trả về mã {}", resp.status()));
+        let st = resp.status().to_string();
+        return Err(strings::fmt(strings::core_updater::HTTP_ERROR, &[("status", &st)]));
     }
 
     let json: Value = resp
         .json()
         .await
-        .map_err(|e| format!("Lỗi đọc JSON GitHub Release: {e}"))?;
+        .map_err(|e| strings::fmt(strings::core_updater::JSON_ERROR, &[("err", &e.to_string())]))?;
 
     let latest_tag = json
         .get("tag_name")
@@ -102,12 +104,12 @@ pub async fn download_and_apply_zip_update(
         .header("User-Agent", "EtherEditor")
         .send()
         .await
-        .map_err(|e| format!("Lỗi tải gói cập nhật: {e}"))?
+        .map_err(|e| strings::fmt(strings::core_updater::DOWNLOAD_ERROR, &[("err", &e.to_string())]))?
         .error_for_status()
-        .map_err(|e| format!("Tải cập nhật thất bại: {e}"))?
+        .map_err(|e| strings::fmt(strings::core_updater::DOWNLOAD_STATUS_ERROR, &[("err", &e.to_string())]))?
         .bytes()
         .await
-        .map_err(|e| format!("Lỗi đọc dữ liệu gói cập nhật: {e}"))?;
+        .map_err(|e| strings::fmt(strings::core_updater::READ_BYTES_ERROR, &[("err", &e.to_string())]))?;
 
     extract_zip_bytes_with_exe_swap(&bytes, target_dir, running_exe).map_err(|e| e.to_string())
 }

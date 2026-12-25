@@ -9,6 +9,7 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebView, WebViewBuilder};
 
 use ether_core::fandom_api::get_subdomain;
+use ether_core::strings::{self, translate as st};
 use ether_core::theme::AppTheme;
 
 struct UiThreadWebView {
@@ -93,8 +94,8 @@ pub fn sync_child_webview(window: &dyn Window, req: WebViewSyncRequest) -> WebVi
 
             let initial_html = req.html.clone().unwrap_or_else(|| {
                 build_fandom_preview_html(
-                    "<p style='opacity:.7'>Nhấn <b>Làm mới xem trước</b> (Ctrl+Shift+P) để hiển thị bản xem trước Fandom.</p>",
-                    "Xem trước Fandom",
+                    st::PREVIEW_INITIAL_HTML,
+                    st::PREVIEW_INITIAL_TITLE,
                     "hsr",
                     req.theme,
                 )
@@ -134,9 +135,8 @@ pub fn sync_child_webview(window: &dyn Window, req: WebViewSyncRequest) -> WebVi
                     return WebViewSyncResult::Ready;
                 }
                 Err(e) => {
-                    let msg = format!(
-                        "Không thể khởi tạo WebView2 Runtime ({e}). Bạn vẫn có thể mở bản xem trước bằng trình duyệt."
-                    );
+                    let es = e.to_string();
+                    let msg = strings::fmt(st::PREVIEW_WEBVIEW_INIT_ERROR, &[("err", &es)]);
                     PREVIEW_INIT_ERROR.with(|err| *err.borrow_mut() = Some(msg.clone()));
                     return WebViewSyncResult::Unavailable(msg);
                 }
@@ -180,7 +180,7 @@ pub fn build_fandom_preview_html(
 ) -> String {
     let target_host = format!("{}.fandom.com", get_subdomain(game));
     let safe_title = escape_html(if article_title.trim().is_empty() {
-        "Xem trước bài viết"
+        st::PREVIEW_ARTICLE_FALLBACK
     } else {
         article_title.trim()
     });

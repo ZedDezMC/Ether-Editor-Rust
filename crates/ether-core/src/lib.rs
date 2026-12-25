@@ -14,6 +14,7 @@ pub mod project;
 pub mod rules;
 pub mod session;
 pub mod settings;
+pub mod strings;
 pub mod theme;
 pub mod updater;
 pub mod wikitext;

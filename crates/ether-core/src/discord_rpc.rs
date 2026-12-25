@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::strings;
+
 pub const APPLICATION_ID: &str = "1558495991273889884";
 pub const GITHUB_REPO_URL: &str = "https://github.com/AcidCarbonic/EtherEditor";
 
@@ -21,12 +23,12 @@ pub struct DiscordPresenceState {
 impl Default for DiscordPresenceState {
     fn default() -> Self {
         Self {
-            details: "Trang chủ Ether Editor".to_string(),
-            state: "Sẵn sàng biên soạn Wiki".to_string(),
+            details: strings::core_discord::DEFAULT_DETAILS.to_string(),
+            state: strings::core_discord::DEFAULT_STATE.to_string(),
             large_image: "2".to_string(),
-            large_text: "Ether Editor v2.0".to_string(),
+            large_text: format!("{} {}", strings::app::NAME, strings::app::VERSION_BADGE),
             small_image: Some("logo".to_string()),
-            small_text: Some("Ether Editor".to_string()),
+            small_text: Some(strings::app::NAME.to_string()),
         }
     }
 }
@@ -87,17 +89,17 @@ impl DiscordRpcService {
 
     pub fn set_home_presence(&self, is_idle: bool) {
         let details = if is_idle {
-            "Đang treo máy"
+            strings::core_discord::IDLE
         } else {
-            "Đang ở trang chủ"
+            strings::core_discord::HOME
         };
         self.update_presence(DiscordPresenceState {
             details: details.to_string(),
-            state: "Ether Editor v2.0".to_string(),
+            state: format!("{} {}", strings::app::NAME, strings::app::VERSION_BADGE),
             large_image: "2".to_string(),
-            large_text: "Ether Editor".to_string(),
+            large_text: strings::app::NAME.to_string(),
             small_image: Some("logo".to_string()),
-            small_text: Some("Ether Editor".to_string()),
+            small_text: Some(strings::app::NAME.to_string()),
         });
     }
 
@@ -109,12 +111,13 @@ impl DiscordRpcService {
         is_idle: bool,
     ) {
         let status = if is_idle {
-            "Đang treo máy"
+            strings::core_discord::IDLE
         } else {
-            mode.filter(|m| !m.is_empty()).unwrap_or("Đang soạn thảo")
+            mode.filter(|m| !m.is_empty())
+                .unwrap_or(strings::core_discord::MODE_EDITING)
         };
         let g_name = if game_name.trim().is_empty() {
-            "Honkai: Star Rail"
+            strings::common::GAME_HSR_FULL
         } else {
             game_name
         };
@@ -123,7 +126,7 @@ impl DiscordRpcService {
         let base_title = article_title
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .unwrap_or("Chưa tiêu đề");
+            .unwrap_or(strings::app::UNTITLED_SHORT);
         let state = if base_title.to_ascii_lowercase().ends_with(".json") {
             base_title.to_string()
         } else {
