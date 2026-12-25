@@ -1,0 +1,12 @@
+[package]
+name = "ether-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+ether-core = { path = "../ether-core" }
+iced.workspace = true
+tokio.workspace = true
+wry.workspace = true

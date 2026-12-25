@@ -1,0 +1,307 @@
+use std::io;
+use std::path::{Path, PathBuf};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use serde::{Deserialize, Serialize};
+
+use crate::paths::{read_text_strip_bom, write_text_atomic};
+
+pub const DPAPI_PREFIX: &str = "dpapi:";
+
+/// Exact `PascalCase` JSON schema compatible with legacy C# `app_settings.json`.
+/// In memory, `bot_password` is always decrypted plaintext; on disk it is persisted with `dpapi:` via Windows DPAPI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AppSettingsConfig {
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: String,
+    #[serde(default = "default_line_height")]
+    pub line_height: String,
+    #[serde(default = "default_update_interval")]
+    pub update_interval: String,
+    #[serde(default = "default_true")]
+    pub auto_scan_recent: bool,
+    #[serde(default = "default_auto_save_interval")]
+    pub auto_save_interval: String,
+    #[serde(default = "default_true")]
+    pub auto_save_on_type: bool,
+    #[serde(default)]
+    pub enable_discord_rpc: bool,
+    #[serde(default)]
+    pub prompt_save_on_exit_app: bool,
+    #[serde(default)]
+    pub bot_user: String,
+    #[serde(default)]
+    pub bot_password: String,
+    #[serde(default)]
+    pub custom_batch_prompt: Option<String>,
+    #[serde(default)]
+    pub scanned_fonts: Vec<String>,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
+}
+
+fn default_ui_scale() -> f32 {
+    1.0
+}
+
+fn default_font_family() -> String {
+    "Google Sans Code".to_string()
+}
+fn default_font_size() -> String {
+    "14 (Mặc định)".to_string()
+}
+fn default_line_height() -> String {
+    "1.6 (Mặc định)".to_string()
+}
+fn default_update_interval() -> String {
+    "30 phút (Mặc định)".to_string()
+}
+fn default_auto_save_interval() -> String {
+    "5 phút (Mặc định)".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+
+impl Default for AppSettingsConfig {
+    fn default() -> Self {
+        Self {
+            font_family: default_font_family(),
+            font_size: default_font_size(),
+            line_height: default_line_height(),
+            update_interval: default_update_interval(),
+            auto_scan_recent: true,
+            auto_save_interval: default_auto_save_interval(),
+            auto_save_on_type: true,
+            enable_discord_rpc: false,
+            prompt_save_on_exit_app: false,
+            bot_user: String::new(),
+            bot_password: String::new(),
+            custom_batch_prompt: None,
+            scanned_fonts: Vec::new(),
+            ui_scale: default_ui_scale(),
+        }
+    }
+}
+
+impl AppSettingsConfig {
+    pub fn effective_ui_scale(&self) -> f32 {
+        if self.ui_scale.is_finite() && self.ui_scale >= 0.85 && self.ui_scale <= 1.6 {
+            self.ui_scale
+        } else {
+            1.0
+        }
+    }
+}
+
+impl AppSettingsConfig {
+    pub fn settings_path(base_dir: &Path) -> PathBuf {
+        base_dir.join("app_settings.json")
+    }
+
+    /// Loads `app_settings.json`, seamlessly decrypting `dpapi:` secrets OR accepting legacy plaintext `BotPassword`.
+    pub fn load_from_dir(base_dir: &Path) -> Self {
+        let path = Self::settings_path(base_dir);
+        let Ok(raw) = read_text_strip_bom(&path) else {
+            return Self::default();
+        };
+        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+
+        // Mirror legacy migration: "Segoe UI (Mặc định)" -> "JetBrains Mono"
+        if cfg.font_family.contains("Segoe UI (Mặc định)") {
+            cfg.font_family = "JetBrains Mono".to_string();
+        }
+
+        if let Some(encoded) = cfg.bot_password.strip_prefix(DPAPI_PREFIX) {
+            cfg.bot_password = dpapi_decrypt_string(encoded).unwrap_or_default();
+        }
+        cfg
+    }
+
+    /// Atomically saves `app_settings.json`, encrypting non-empty `BotPassword` with Windows DPAPI (`dpapi:...`).
+    pub fn save_to_dir(&self, base_dir: &Path) -> io::Result<()> {
+        let mut on_disk = self.clone();
+        if !on_disk.bot_password.is_empty() && !on_disk.bot_password.starts_with(DPAPI_PREFIX) {
+            match dpapi_encrypt_string(&on_disk.bot_password) {
+                Ok(enc) => on_disk.bot_password = format!("{DPAPI_PREFIX}{enc}"),
+                Err(err) => return Err(err),
+            }
+        }
+        let json = serde_json::to_string_pretty(&on_disk)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        write_text_atomic(&Self::settings_path(base_dir), &json)
+    }
+
+    pub fn clean_font_family(&self) -> &str {
+        self.font_family
+            .split('(')
+            .next()
+            .unwrap_or("JetBrains Mono")
+            .trim()
+    }
+
+    pub fn font_size_px(&self) -> f32 {
+        self.font_size
+            .split('(')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse::<f32>()
+            .unwrap_or(14.0)
+            .clamp(10.0, 32.0)
+    }
+
+    pub fn line_height_scale(&self) -> f32 {
+        self.line_height
+            .split('(')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse::<f32>()
+            .unwrap_or(1.6)
+            .clamp(1.0, 2.5)
+    }
+
+    pub fn recent_changes_interval_secs(&self) -> u64 {
+        parse_leading_minutes(&self.update_interval).unwrap_or(30) * 60
+    }
+
+    pub fn auto_save_interval_secs(&self) -> Option<u64> {
+        if self.auto_save_interval.trim().eq_ignore_ascii_case("Tắt") {
+            return None;
+        }
+        Some(parse_leading_minutes(&self.auto_save_interval).unwrap_or(5) * 60)
+    }
+
+    pub fn validate_bot_credentials(&self) -> Result<(), String> {
+        let user = self.bot_user.trim();
+        let pass = self.bot_password.trim();
+        if user.is_empty() || pass.is_empty() {
+            return Err("Chưa nhập tên tài khoản hoặc mật khẩu Bot.".to_string());
+        }
+        if user.contains(' ') {
+            return Err("Tên tài khoản Bot không được chứa khoảng trắng.".to_string());
+        }
+        if user.contains('@') {
+            let parts: Vec<&str> = user.split('@').collect();
+            if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+                return Err("Định dạng BotUser phải là TenTaiKhoan@TenBot.".to_string());
+            }
+        }
+        if pass.len() < 8 || pass.contains(' ') {
+            return Err("BotPassword phải dài tối thiểu 8 ký tự và không chứa khoảng trắng.".to_string());
+        }
+        Ok(())
+    }
+}
+
+fn parse_leading_minutes(s: &str) -> Option<u64> {
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u64>().ok().filter(|&m| m > 0)
+}
+
+#[cfg(windows)]
+pub fn dpapi_encrypt_string(plaintext: &str) -> io::Result<String> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    };
+
+    let bytes = plaintext.as_bytes();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: bytes.len() as u32,
+        pbData: bytes.as_ptr() as *mut u8,
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: null_mut(),
+    };
+
+    // SAFETY: `in_blob` points to valid `bytes` for the duration of the Win32 call;
+    // `out_blob.pbData` is allocated by Windows and freed via `LocalFree`.
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            null(),
+            null(),
+            null_mut(),
+            null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let encrypted = unsafe {
+        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+        let encoded = BASE64.encode(slice);
+        LocalFree(out_blob.pbData as _);
+        encoded
+    };
+    Ok(encrypted)
+}
+
+#[cfg(windows)]
+pub fn dpapi_decrypt_string(encoded: &str) -> io::Result<String> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+    };
+
+    let mut cipher = BASE64
+        .decode(encoded.trim())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: cipher.len() as u32,
+        pbData: cipher.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: null_mut(),
+    };
+
+    // SAFETY: `in_blob` points to `cipher`; `out_blob.pbData` is freed with `LocalFree`.
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            null_mut(),
+            null(),
+            null_mut(),
+            null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let plain = unsafe {
+        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+        let text = String::from_utf8(slice.to_vec())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
+        LocalFree(out_blob.pbData as _);
+        text?
+    };
+    Ok(plain)
+}
+
+#[cfg(not(windows))]
+pub fn dpapi_encrypt_string(plaintext: &str) -> io::Result<String> {
+    Ok(BASE64.encode(plaintext.as_bytes()))
+}
+
+#[cfg(not(windows))]
+pub fn dpapi_decrypt_string(encoded: &str) -> io::Result<String> {
+    let bytes = BASE64
+        .decode(encoded.trim())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
