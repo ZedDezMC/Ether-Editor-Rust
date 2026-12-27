@@ -36,11 +36,13 @@ windows-sys = { version = "0.59", features = [
 
 # Tối ưu các crate phụ thuộc (iced/wgpu/cosmic-text) ở bản debug để UI mượt như release
 # trong khi vẫn giữ biên dịch incremental nhanh cho ether-core và ether-app.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
 strip = "symbols"
-panic = "abort"

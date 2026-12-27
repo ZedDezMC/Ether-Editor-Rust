@@ -1,4 +1,4 @@
-; Ether Editor (Rust) — Per-User Windows Installer (Inno Setup 6)
+﻿; Ether Editor (Rust) — Per-User Windows Installer (Inno Setup 6)
 ; Cài đặt vào %LOCALAPPDATA%\EtherEditorRust (không cần quyền Admin, tương thích 100% Auto-Updater).
 
 #ifndef MyAppVersion
@@ -39,7 +39,7 @@ UninstallDisplayName={#MyAppName}
 LicenseFile=..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=EtherEditorRust-v{#MyAppVersion}-Setup
-Compression=lzma2/ultra64
+Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=force
