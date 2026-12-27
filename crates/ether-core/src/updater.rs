@@ -9,8 +9,11 @@ use serde_json::Value;
 use crate::download::is_version_newer;
 use crate::strings;
 
-pub const DEFAULT_GITHUB_REPO: &str = "AcidCarbonic/EtherEditor";
-pub const RELEASES_FALLBACK_URL: &str = "https://github.com/AcidCarbonic/EtherEditor/releases";
+pub const DEFAULT_GITHUB_REPO: &str = "ZedDezMC/Ether-Editor-Rust";
+pub const RELEASES_FALLBACK_URL: &str = "https://github.com/ZedDezMC/Ether-Editor-Rust/releases";
+pub const WEBVIEW2_BOOTSTRAPPER_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+pub const WEBVIEW2_DOWNLOAD_PAGE_URL: &str =
+    "https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section";
 
 #[derive(Debug, Clone)]
 pub struct ReleaseCheckResult {
@@ -178,4 +181,37 @@ pub fn cleanup_previous_update_backup(running_exe: &Path) {
     if old_path.is_file() {
         let _ = fs::remove_file(old_path);
     }
+}
+
+/// Downloads Microsoft's official WebView2 Evergreen Bootstrapper to the system temp folder.
+pub async fn download_webview2_bootstrapper() -> Result<PathBuf, String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(WEBVIEW2_BOOTSTRAPPER_URL)
+        .header("User-Agent", "EtherEditor")
+        .send()
+        .await
+        .map_err(|e| strings::fmt(strings::onboarding::WV2_DOWNLOAD_FAILED, &[("err", &e.to_string())]))?;
+    if !resp.status().is_success() {
+        let st = resp.status().to_string();
+        return Err(strings::fmt(
+            strings::onboarding::WV2_DOWNLOAD_FAILED,
+            &[("err", &st)],
+        ));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| strings::fmt(strings::onboarding::WV2_DOWNLOAD_FAILED, &[("err", &e.to_string())]))?;
+    // Sanity-check PE/MZ header before writing an executable to temp.
+    if bytes.len() < 1024 || !bytes.starts_with(b"MZ") {
+        return Err(strings::onboarding::WV2_INVALID_BINARY.to_string());
+    }
+    let dest = std::env::temp_dir().join("MicrosoftEdgeWebView2Setup.exe");
+    fs::write(&dest, &bytes)
+        .map_err(|e| strings::fmt(strings::onboarding::WV2_DOWNLOAD_FAILED, &[("err", &e.to_string())]))?;
+    Ok(dest)
 }

@@ -8,6 +8,9 @@ use crate::paths::{
     exe_dir, read_text_strip_bom, replace_whole_word_ci, resolve_project_root, write_text_atomic,
 };
 
+const DEFAULT_PRIORITY_GLOSSARY_JSON: &str =
+    include_str!("../../../data/priority_glossary.json");
+
 #[derive(Debug, Clone)]
 pub struct GlossaryService {
     glossary_path: PathBuf,
@@ -20,6 +23,9 @@ pub struct GlossaryService {
 impl GlossaryService {
     pub fn new(project_root: &Path) -> Self {
         let glossary_path = resolve_glossary_path(project_root);
+        if !glossary_path.is_file() {
+            let _ = write_text_atomic(&glossary_path, DEFAULT_PRIORITY_GLOSSARY_JSON);
+        }
         let mut svc = Self {
             glossary_path,
             categorized: BTreeMap::new(),
@@ -39,33 +45,33 @@ impl GlossaryService {
             categorized.insert(cat.to_string(), BTreeMap::new());
         }
 
-        if let Ok(raw) = read_text_strip_bom(&self.glossary_path) {
-            if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) {
-                for (k, v) in root {
-                    let cat_key = k.to_lowercase();
-                    match v {
-                        Value::Object(sub) => {
-                            let entry = categorized.entry(cat_key).or_default();
-                            if let Some(Value::Object(en_vi)) = sub.get("en_to_vi") {
-                                for (tk, tv) in en_vi {
-                                    if let Some(s) = value_to_string(tv) {
-                                        insert_ci(entry, tk.clone(), s);
-                                    }
+        let raw = read_text_strip_bom(&self.glossary_path)
+            .unwrap_or_else(|_| DEFAULT_PRIORITY_GLOSSARY_JSON.to_string());
+        if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) {
+            for (k, v) in root {
+                let cat_key = k.to_lowercase();
+                match v {
+                    Value::Object(sub) => {
+                        let entry = categorized.entry(cat_key).or_default();
+                        if let Some(Value::Object(en_vi)) = sub.get("en_to_vi") {
+                            for (tk, tv) in en_vi {
+                                if let Some(s) = value_to_string(tv) {
+                                    insert_ci(entry, tk.clone(), s);
                                 }
-                            } else {
-                                for (tk, tv) in sub {
-                                    if let Some(s) = value_to_string(&tv) {
-                                        insert_ci(entry, tk, s);
-                                    }
+                            }
+                        } else {
+                            for (tk, tv) in sub {
+                                if let Some(s) = value_to_string(&tv) {
+                                    insert_ci(entry, tk, s);
                                 }
                             }
                         }
-                        Value::String(s) => {
-                            let entry = categorized.entry("global".to_string()).or_default();
-                            insert_ci(entry, k, s);
-                        }
-                        _ => {}
                     }
+                    Value::String(s) => {
+                        let entry = categorized.entry("global".to_string()).or_default();
+                        insert_ci(entry, k, s);
+                    }
+                    _ => {}
                 }
             }
         }

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::strings;
 
 pub const APPLICATION_ID: &str = "1558495991273889884";
-pub const GITHUB_REPO_URL: &str = "https://github.com/AcidCarbonic/EtherEditor";
+pub const GITHUB_REPO_URL: &str = "https://github.com/ZedDezMC/Ether-Editor-Rust";
 
 #[derive(Debug, Clone)]
 pub struct DiscordPresenceState {

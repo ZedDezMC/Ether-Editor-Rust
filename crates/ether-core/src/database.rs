@@ -165,6 +165,27 @@ impl DatabaseService {
         .unwrap_or(false)
     }
 
+    /// Returns row counts per `game_id` in `game_data` (used to estimate each game's share of `bot_data.db`).
+    pub fn game_row_counts(&self) -> HashMap<String, u64> {
+        let mut counts = HashMap::new();
+        if !self.is_database_available() {
+            return counts;
+        }
+        let _ = self.with_read_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT game_id, COUNT(*) FROM game_data GROUP BY game_id")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let gid: String = row.get(0)?;
+                let cnt: i64 = row.get(1)?;
+                if cnt > 0 {
+                    counts.insert(gid.trim().to_lowercase(), cnt as u64);
+                }
+            }
+            Ok(())
+        });
+        counts
+    }
+
     pub fn get_exact_match_game_data(
         &self,
         game_id: Option<&str>,
@@ -719,11 +740,66 @@ impl DatabaseService {
     }
 
     pub fn delete_game_data(&self, game_id: &str) -> rusqlite::Result<bool> {
+        self.delete_game_data_with_progress(game_id, false, |_, _| {})
+    }
+
+    /// Deletes all SQLite rows for `game_id` in chunks while reporting progress (`0..=100`),
+    /// optionally running `VACUUM` to reclaim disk space in `bot_data.db`.
+    pub fn delete_game_data_with_progress<F>(
+        &self,
+        game_id: &str,
+        run_vacuum: bool,
+        mut on_progress: F,
+    ) -> rusqlite::Result<bool>
+    where
+        F: FnMut(&str, i32),
+    {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let conn = self.open_connection(false)?;
-        conn.execute("DELETE FROM game_data WHERE game_id = ?", [game_id])?;
-        conn.execute("DELETE FROM games WHERE game_id = ?", [game_id])?;
+
+        let total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM game_data WHERE game_id = ?1",
+                [game_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+
+        on_progress(crate::strings::confirm::DELETE_GAME_PROGRESS_DB, 5);
+
+        const BATCH_SIZE: i64 = 15_000;
+        let mut removed: i64 = 0;
+        let max_db_pct = if run_vacuum { 70 } else { 90 };
+
+        loop {
+            let n = conn.execute(
+                "DELETE FROM game_data WHERE rowid IN (SELECT rowid FROM game_data WHERE game_id = ?1 LIMIT ?2)",
+                rusqlite::params![game_id, BATCH_SIZE],
+            )? as i64;
+            if n == 0 {
+                break;
+            }
+            removed += n;
+            let pct = if total > 0 {
+                5 + ((removed.min(total) * (max_db_pct - 5) as i64) / total) as i32
+            } else {
+                max_db_pct
+            };
+            on_progress(
+                crate::strings::confirm::DELETE_GAME_PROGRESS_DB,
+                pct.clamp(5, max_db_pct),
+            );
+        }
+
+        conn.execute("DELETE FROM games WHERE game_id = ?1", [game_id])?;
+
+        if run_vacuum {
+            on_progress(crate::strings::confirm::DELETE_GAME_PROGRESS_VACUUM, 82);
+            let _ = conn.execute_batch("VACUUM;");
+        }
+
         self.checkpoint_and_close(conn);
+        on_progress(crate::strings::confirm::DELETE_GAME_PROGRESS_VACUUM, 100);
         Ok(true)
     }
 

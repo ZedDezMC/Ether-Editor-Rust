@@ -1172,7 +1172,7 @@ pub fn extract_leftover_lines(
                     if has_translatable_letters(cap) {
                         results.push(LeftoverLine {
                             line_number: line_num,
-                            category: "Thư viện ảnh".to_string(),
+                            category: crate::strings::core_assistant::CATEGORY_GALLERY.to_string(),
                             raw_line: raw_line.to_string(),
                             extracted_text: cap.to_string(),
                         });
@@ -1201,7 +1201,7 @@ pub fn extract_leftover_lines(
                     if has_translatable_letters(cap) {
                         results.push(LeftoverLine {
                             line_number: line_num,
-                            category: "Tiêu đề bảng".to_string(),
+                            category: crate::strings::core_assistant::CATEGORY_TABLE_CAPTION.to_string(),
                             raw_line: raw_line.to_string(),
                             extracted_text: cap.to_string(),
                         });
@@ -1211,7 +1211,7 @@ pub fn extract_leftover_lines(
                     if has_translatable_letters(cell) {
                         results.push(LeftoverLine {
                             line_number: line_num,
-                            category: "Cột bảng".to_string(),
+                            category: crate::strings::core_assistant::CATEGORY_TABLE_HEADER.to_string(),
                             raw_line: raw_line.to_string(),
                             extracted_text: cell.to_string(),
                         });
@@ -1221,7 +1221,7 @@ pub fn extract_leftover_lines(
                     if has_translatable_letters(cell) {
                         results.push(LeftoverLine {
                             line_number: line_num,
-                            category: "Ô bảng".to_string(),
+                            category: crate::strings::core_assistant::CATEGORY_TABLE_CELL.to_string(),
                             raw_line: raw_line.to_string(),
                             extracted_text: cell.to_string(),
                         });
@@ -1256,7 +1256,7 @@ pub fn extract_leftover_lines(
                     if has_translatable_letters(&cap) {
                         results.push(LeftoverLine {
                             line_number: line_num,
-                            category: "Chú thích ảnh".to_string(),
+                            category: crate::strings::core_assistant::CATEGORY_FILE_CAPTION.to_string(),
                             raw_line: raw_line.to_string(),
                             extracted_text: cap,
                         });
@@ -1283,7 +1283,7 @@ pub fn extract_leftover_lines(
         if skipped_by_prose && has_translatable_letters(tr) {
             results.push(LeftoverLine {
                 line_number: line_num,
-                category: "Chưa phân loại".to_string(),
+                category: crate::strings::core_assistant::CATEGORY_UNCLASSIFIED.to_string(),
                 raw_line: raw_line.to_string(),
                 extracted_text: tr.to_string(),
             });

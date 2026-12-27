@@ -9,6 +9,16 @@ use crate::strings;
 
 pub const DPAPI_PREFIX: &str = "dpapi:";
 
+/// User preference for UI animations and spring motion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "PascalCase")]
+pub enum MotionPreference {
+    #[default]
+    System,
+    Full,
+    Reduced,
+}
+
 /// Exact `PascalCase` JSON schema compatible with legacy C# `app_settings.json`.
 /// In memory, `bot_password` is always decrypted plaintext; on disk it is persisted with `dpapi:` via Windows DPAPI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,10 +52,20 @@ pub struct AppSettingsConfig {
     pub scanned_fonts: Vec<String>,
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: f32,
+    #[serde(default)]
+    pub motion_preference: MotionPreference,
+    #[serde(default)]
+    pub onboarding_completed: bool,
 }
 
 fn default_ui_scale() -> f32 {
-    1.0
+    0.0
+}
+
+fn default_sidebar_width() -> f32 {
+    320.0
 }
 
 fn default_font_family() -> String {
@@ -84,16 +104,43 @@ impl Default for AppSettingsConfig {
             custom_batch_prompt: None,
             scanned_fonts: Vec::new(),
             ui_scale: default_ui_scale(),
+            sidebar_width: default_sidebar_width(),
+            motion_preference: MotionPreference::default(),
+            onboarding_completed: false,
         }
     }
 }
 
 impl AppSettingsConfig {
-    pub fn effective_ui_scale(&self) -> f32 {
-        if self.ui_scale.is_finite() && self.ui_scale >= 0.85 && self.ui_scale <= 1.6 {
-            self.ui_scale
+    /// Returns true only for fresh installs that have not completed onboarding and have no existing data.
+    pub fn should_run_onboarding(&self, has_installed_game: bool) -> bool {
+        !self.onboarding_completed && !has_installed_game && self.bot_user.trim().is_empty()
+    }
+    pub fn effective_sidebar_width(&self) -> f32 {
+        if self.sidebar_width.is_finite() && self.sidebar_width > 0.0 {
+            self.sidebar_width.clamp(240.0, 460.0)
         } else {
-            1.0
+            default_sidebar_width()
+        }
+    }
+
+    pub fn prefers_reduced_motion(&self) -> bool {
+        match self.motion_preference {
+            MotionPreference::Full => false,
+            MotionPreference::Reduced => true,
+            MotionPreference::System => system_prefers_reduced_motion(),
+        }
+    }
+
+    pub fn is_auto_ui_scale(&self) -> bool {
+        !self.ui_scale.is_finite() || self.ui_scale <= 0.0
+    }
+
+    pub fn effective_ui_scale(&self) -> f32 {
+        if self.is_auto_ui_scale() {
+            0.0
+        } else {
+            self.ui_scale.clamp(0.75, 1.6)
         }
     }
 }
@@ -109,7 +156,15 @@ impl AppSettingsConfig {
         let Ok(raw) = read_text_strip_bom(&path) else {
             return Self::default();
         };
+        let has_onboarding_key = serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .and_then(|v| v.as_object().map(|m| m.contains_key("OnboardingCompleted")))
+            .unwrap_or(false);
         let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        // Existing settings file from an older version without OnboardingCompleted -> don't re-onboard.
+        if !has_onboarding_key {
+            cfg.onboarding_completed = true;
+        }
 
         // Mirror legacy migration: "Segoe UI (Mặc định)" -> "JetBrains Mono"
         if cfg.font_family.contains("Segoe UI (Mặc định)") {
@@ -309,4 +364,32 @@ pub fn dpapi_decrypt_string(encoded: &str) -> io::Result<String> {
         .decode(encoded.trim())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Queries Windows `SPI_GETCLIENTAREAANIMATION` to detect if OS animations are disabled.
+#[cfg(windows)]
+pub fn system_prefers_reduced_motion() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut enabled: i32 = 1;
+    // SAFETY: `enabled` is a valid aligned `i32` (Win32 `BOOL`) out-parameter.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut enabled as *mut i32).cast(),
+            0,
+        )
+    };
+    if ok != 0 {
+        enabled == 0
+    } else {
+        false
+    }
+}
+
+#[cfg(not(windows))]
+pub fn system_prefers_reduced_motion() -> bool {
+    false
 }

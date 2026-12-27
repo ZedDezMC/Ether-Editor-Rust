@@ -151,6 +151,22 @@ pub fn get_raw_url(repo_url: &str, branch: &str, file_path: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct GameDownloadSizeInfo {
+    pub total_bytes: u64,
+    pub file_count: usize,
+    pub known_files: usize,
+}
+
+/// Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-0/123456`).
+pub fn parse_content_range_total(header_val: &str) -> Option<u64> {
+    let total_part = header_val.rsplit('/').next()?.trim();
+    if total_part == "*" {
+        return None;
+    }
+    total_part.parse::<u64>().ok().filter(|&n| n > 0)
+}
+
 pub struct DownloadService {
     project_root: PathBuf,
     gamedata_dir: PathBuf,
@@ -163,7 +179,8 @@ impl DownloadService {
         let gamedata_dir = root.join("gamedata");
         let _ = fs::create_dir_all(&gamedata_dir);
         let client = Client::builder()
-            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(45))
             .build()
             .unwrap_or_else(|_| Client::new());
         Self {
@@ -274,6 +291,49 @@ impl DownloadService {
             .unwrap_or_default()
     }
 
+    /// Probes actual remote byte size of all TextMap files for `game_id` concurrently via HTTP HEAD
+    /// (with `Range: bytes=0-0` fallback if a host omits `Content-Length` on HEAD).
+    pub async fn fetch_game_download_size(&self, game_id: &str) -> Result<GameDownloadSizeInfo, String> {
+        let Some(cfg) = get_game_repo(game_id) else {
+            return Err(strings::fmt(
+                strings::core_download::UNSUPPORTED_GAME,
+                &[("game", game_id)],
+            ));
+        };
+
+        let mut urls = Vec::with_capacity(cfg.files.len() * 2);
+        for part in cfg.files {
+            urls.push(get_raw_url(cfg.repo_url, cfg.branch, part.en_repo_path));
+            urls.push(get_raw_url(cfg.repo_url, cfg.branch, part.vi_repo_path));
+        }
+        let file_count = urls.len();
+
+        let mut set = tokio::task::JoinSet::new();
+        for url in urls {
+            let client = self.client.clone();
+            set.spawn(async move { probe_remote_file_size(&client, &url).await });
+        }
+
+        let mut total_bytes = 0u64;
+        let mut known_files = 0usize;
+        while let Some(res) = set.join_next().await {
+            if let Ok(Some(sz)) = res {
+                total_bytes = total_bytes.saturating_add(sz);
+                known_files += 1;
+            }
+        }
+
+        if known_files == 0 {
+            return Err(strings::confirm::DOWNLOAD_GAME_SIZE_FAILED.to_string());
+        }
+
+        Ok(GameDownloadSizeInfo {
+            total_bytes,
+            file_count,
+            known_files,
+        })
+    }
+
     /// Full download -> decompress -> merge -> SQLite ingest -> temp cleanup pipeline.
     pub async fn download_and_import_game<F>(
         &self,
@@ -307,8 +367,13 @@ impl DownloadService {
                 return Err(strings::core_download::CANCELLED.to_string());
             }
             let file_idx = idx + 1;
-            self.download_single_file(url, dest, file_idx, total_files, cancel, &mut on_progress)
-                .await?;
+            if let Err(e) = self
+                .download_single_file(url, dest, file_idx, total_files, cancel, &mut on_progress)
+                .await
+            {
+                self.cleanup_temp_files(cfg);
+                return Err(e);
+            }
         }
 
         if cancel.load(Ordering::Relaxed) {
@@ -341,8 +406,14 @@ impl DownloadService {
             .map_err(|e| e.to_string())?;
 
         // Stage 4: Save version & cleanup temp files (100%)
-        let current_ver = self.get_game_version(cfg.game_id, "");
-        let _ = self.save_game_version(cfg.game_id, &current_ver);
+        let detected_key = format!("{}_detected", cfg.game_id);
+        let new_ver = self
+            .load_versions()
+            .get(&detected_key)
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| self.get_game_version(cfg.game_id, ""));
+        let _ = self.save_game_version(cfg.game_id, &new_ver);
         let _ = fs::remove_file(&merged_path);
         self.cleanup_temp_files(cfg);
         let inserted_s = inserted.to_string();
@@ -380,13 +451,19 @@ impl DownloadService {
                 return Err(strings::core_download::CANCELLED.to_string());
             }
 
-            let resp = match self
+            let send_fut = self
                 .client
                 .get(url)
                 .header("User-Agent", "Mozilla/5.0 EtherEditor/2.0")
-                .send()
-                .await
-            {
+                .send();
+            let resp_res = tokio::select! {
+                res = send_fut => res,
+                _ = wait_for_cancel(cancel) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(strings::core_download::CANCELLED.to_string());
+                }
+            };
+            let resp = match resp_res {
                 Ok(r) if r.status().is_success() => r,
                 Ok(r) => {
                     let st = r.status().to_string();
@@ -419,18 +496,28 @@ impl DownloadService {
             let mut resp = resp;
 
             let mut failed = false;
-            while let Some(chunk) = match resp.chunk().await {
-                Ok(c) => c,
-                Err(e) => {
-                    let es = e.to_string();
-                    last_err = strings::fmt(
-                        strings::core_download::STREAM_ERROR,
-                        &[("file", &file_name), ("err", &es)],
-                    );
-                    failed = true;
-                    None
-                }
-            } {
+            loop {
+                let chunk_res = tokio::select! {
+                    res = resp.chunk() => res,
+                    _ = wait_for_cancel(cancel) => {
+                        drop(file);
+                        let _ = fs::remove_file(&tmp_path);
+                        return Err(strings::core_download::CANCELLED.to_string());
+                    }
+                };
+                let chunk = match chunk_res {
+                    Ok(Some(c)) => c,
+                    Ok(None) => break,
+                    Err(e) => {
+                        let es = e.to_string();
+                        last_err = strings::fmt(
+                            strings::core_download::STREAM_ERROR,
+                            &[("file", &file_name), ("err", &es)],
+                        );
+                        failed = true;
+                        break;
+                    }
+                };
                 if cancel.load(Ordering::Relaxed) {
                     drop(file);
                     let _ = fs::remove_file(&tmp_path);
@@ -522,9 +609,14 @@ impl DownloadService {
     }
 
     pub fn cleanup_temp_files(&self, cfg: &GameRepoConfig) {
+        let _ = fs::remove_file(self.gamedata_dir.join(format!("{}.json", cfg.game_id)));
         for part in cfg.files {
-            let _ = fs::remove_file(self.gamedata_dir.join(part.en_dest_name));
-            let _ = fs::remove_file(self.gamedata_dir.join(part.vi_dest_name));
+            for name in [part.en_dest_name, part.vi_dest_name] {
+                let p = self.gamedata_dir.join(name);
+                let _ = fs::remove_file(&p);
+                let _ = fs::remove_file(format!("{}.tmp", p.display()));
+                let _ = fs::remove_file(format!("{}.decomp", p.display()));
+            }
         }
     }
 
@@ -546,6 +638,68 @@ impl DownloadService {
 
     pub fn project_root(&self) -> &Path {
         &self.project_root
+    }
+}
+
+async fn probe_remote_file_size(client: &Client, url: &str) -> Option<u64> {
+    if let Ok(resp) = client
+        .head(url)
+        .header("User-Agent", "Mozilla/5.0 EtherEditor/2.0")
+        .header("Accept-Encoding", "identity")
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Some(len) = resp
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .filter(|&n| n > 0)
+            {
+                return Some(len);
+            }
+        }
+    }
+
+    // Fallback: 1-byte Range GET to read total length from Content-Range
+    if let Ok(resp) = client
+        .get(url)
+        .header("User-Agent", "Mozilla/5.0 EtherEditor/2.0")
+        .header("Accept-Encoding", "identity")
+        .header(reqwest::header::RANGE, "bytes=0-0")
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+    {
+        if resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            if let Some(total) = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_content_range_total)
+            {
+                return Some(total);
+            }
+            if let Some(len) = resp
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .filter(|&n| n > 0)
+            {
+                return Some(len);
+            }
+        }
+    }
+
+    None
+}
+
+async fn wait_for_cancel(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(80)).await;
     }
 }
 

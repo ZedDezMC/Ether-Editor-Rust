@@ -1,5 +1,5 @@
 use iced::font::{Family, Font, Stretch, Style, Weight};
-use iced::widget::{button, container, scrollable, text_editor, text_input};
+use iced::widget::{button, container, pick_list, scrollable, text_editor, text_input, toggler};
 use iced::{Border, Color, Shadow, Theme, Vector};
 
 use ether_core::theme::AppTheme;
@@ -168,6 +168,92 @@ impl Palette {
             _ => self.accent,
         }
     }
+
+    pub fn on_accent(&self) -> Color {
+        Color {
+            a: self.accent.a,
+            ..hex(0x09, 0x0d, 0x14)
+        }
+    }
+
+    pub fn lerp(a: Self, b: Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        if t <= 0.0 {
+            return a;
+        }
+        if t >= 1.0 {
+            return b;
+        }
+        Self {
+            bg_app: lerp_color(a.bg_app, b.bg_app, t),
+            bg_chrome: lerp_color(a.bg_chrome, b.bg_chrome, t),
+            bg_surface: lerp_color(a.bg_surface, b.bg_surface, t),
+            bg_elevated: lerp_color(a.bg_elevated, b.bg_elevated, t),
+            bg_hover: lerp_color(a.bg_hover, b.bg_hover, t),
+            bg_active: lerp_color(a.bg_active, b.bg_active, t),
+            bg_input: lerp_color(a.bg_input, b.bg_input, t),
+            border: lerp_color(a.border, b.border, t),
+            border_strong: lerp_color(a.border_strong, b.border_strong, t),
+            text_primary: lerp_color(a.text_primary, b.text_primary, t),
+            text_secondary: lerp_color(a.text_secondary, b.text_secondary, t),
+            text_muted: lerp_color(a.text_muted, b.text_muted, t),
+            accent: lerp_color(a.accent, b.accent, t),
+            accent_soft: lerp_color(a.accent_soft, b.accent_soft, t),
+            success: lerp_color(a.success, b.success, t),
+            success_soft: lerp_color(a.success_soft, b.success_soft, t),
+            warning: lerp_color(a.warning, b.warning, t),
+            warning_soft: lerp_color(a.warning_soft, b.warning_soft, t),
+            danger: lerp_color(a.danger, b.danger, t),
+            danger_soft: lerp_color(a.danger_soft, b.danger_soft, t),
+            genshin: lerp_color(a.genshin, b.genshin, t),
+            hsr: lerp_color(a.hsr, b.hsr, t),
+            zzz: lerp_color(a.zzz, b.zzz, t),
+            backdrop: lerp_color(a.backdrop, b.backdrop, t),
+        }
+    }
+
+    pub fn with_alpha(self, alpha: f32) -> Self {
+        let a = alpha.clamp(0.0, 1.0);
+        if a >= 0.999 {
+            return self;
+        }
+        let mul = |c: Color| Color { a: c.a * a, ..c };
+        Self {
+            bg_app: mul(self.bg_app),
+            bg_chrome: mul(self.bg_chrome),
+            bg_surface: mul(self.bg_surface),
+            bg_elevated: mul(self.bg_elevated),
+            bg_hover: mul(self.bg_hover),
+            bg_active: mul(self.bg_active),
+            bg_input: mul(self.bg_input),
+            border: mul(self.border),
+            border_strong: mul(self.border_strong),
+            text_primary: mul(self.text_primary),
+            text_secondary: mul(self.text_secondary),
+            text_muted: mul(self.text_muted),
+            accent: mul(self.accent),
+            accent_soft: mul(self.accent_soft),
+            success: mul(self.success),
+            success_soft: mul(self.success_soft),
+            warning: mul(self.warning),
+            warning_soft: mul(self.warning_soft),
+            danger: mul(self.danger),
+            danger_soft: mul(self.danger_soft),
+            genshin: mul(self.genshin),
+            hsr: mul(self.hsr),
+            zzz: mul(self.zzz),
+            backdrop: mul(self.backdrop),
+        }
+    }
+}
+
+pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
 }
 
 pub const fn hex(r: u8, g: u8, b: u8) -> Color {
@@ -260,6 +346,26 @@ pub fn card_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+pub fn card_btn_style(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let (bg, border_c) = match status {
+            button::Status::Hovered => (p.bg_hover, p.border_strong),
+            button::Status::Pressed => (p.bg_active, p.accent),
+            _ => (p.bg_surface, p.border),
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: p.text_primary,
+            border: Border {
+                color: border_c,
+                width: 1.0,
+                radius: 12.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
 pub fn subpanel_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.bg_elevated.into()),
@@ -277,9 +383,9 @@ pub fn poster_frame_style(p: Palette, accent: Color) -> impl Fn(&Theme) -> conta
     move |_| container::Style {
         background: Some(p.bg_elevated.into()),
         border: Border {
-            color: Color { a: 0.35, ..accent },
-            width: 1.0,
-            radius: 8.0.into(),
+            color: Color { a: 0.45, ..accent },
+            width: 1.5,
+            radius: 13.0.into(),
         },
         ..Default::default()
     }
@@ -295,7 +401,7 @@ pub fn modal_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
             radius: 14.0.into(),
         },
         shadow: Shadow {
-            color: rgba(0, 0, 0, 0.35),
+            color: rgba(0, 0, 0, 0.35 * p.bg_surface.a),
             offset: Vector::new(0.0, 12.0),
             blur_radius: 28.0,
         },
@@ -390,17 +496,19 @@ pub fn subtle_btn(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Styl
 
 pub fn primary_btn(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let on_acc = p.on_accent();
         let (bg, fg) = match status {
-            button::Status::Active => (p.accent, hex(0x09, 0x0d, 0x14)),
+            button::Status::Active => (p.accent, on_acc),
             button::Status::Hovered => (
-                Color::from_rgb(
+                Color::from_rgba(
                     (p.accent.r + 0.07).min(1.0),
                     (p.accent.g + 0.07).min(1.0),
                     (p.accent.b + 0.07).min(1.0),
+                    p.accent.a,
                 ),
-                hex(0x09, 0x0d, 0x14),
+                on_acc,
             ),
-            button::Status::Pressed => (p.accent, hex(0x09, 0x0d, 0x14)),
+            button::Status::Pressed => (p.accent, on_acc),
             button::Status::Disabled => (p.bg_elevated, p.text_muted),
         };
         button::Style {
@@ -418,10 +526,14 @@ pub fn primary_btn(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Sty
 
 pub fn danger_btn(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let white_faded = Color {
+            a: p.danger.a,
+            ..Color::WHITE
+        };
         let (bg, fg, border_c) = match status {
             button::Status::Active => (p.danger_soft, p.danger, p.danger),
-            button::Status::Hovered => (p.danger, Color::WHITE, p.danger),
-            button::Status::Pressed => (p.danger, Color::WHITE, p.danger),
+            button::Status::Hovered => (p.danger, white_faded, p.danger),
+            button::Status::Pressed => (p.danger, white_faded, p.danger),
             button::Status::Disabled => (p.bg_elevated, p.text_muted, p.border),
         };
         button::Style {
@@ -463,6 +575,65 @@ pub fn win_ctrl_btn(p: Palette, is_close: bool) -> impl Fn(&Theme, button::Statu
             border: Border {
                 radius: 5.0.into(),
                 ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+pub fn pill_tab_btn(
+    p: Palette,
+    active: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let (bg, fg) = match status {
+            button::Status::Active => (None, if active { p.accent } else { p.text_secondary }),
+            button::Status::Hovered => (
+                if active {
+                    None
+                } else {
+                    Some(Color { a: p.bg_hover.a * 0.55, ..p.bg_hover }.into())
+                },
+                if active { p.accent } else { p.text_primary },
+            ),
+            button::Status::Pressed => (
+                Some(Color { a: p.bg_active.a * 0.5, ..p.bg_active }.into()),
+                p.text_primary,
+            ),
+            button::Status::Disabled => (None, p.text_muted),
+        };
+        button::Style {
+            background: bg,
+            text_color: fg,
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 7.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+pub fn palette_row_btn(
+    p: Palette,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let bg = match status {
+            button::Status::Hovered if !selected => {
+                Some(Color { a: p.bg_hover.a * 0.65, ..p.bg_hover }.into())
+            }
+            button::Status::Pressed => Some(Color { a: p.bg_active.a * 0.55, ..p.bg_active }.into()),
+            _ => None,
+        };
+        button::Style {
+            background: bg,
+            text_color: p.text_primary,
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 8.0.into(),
             },
             ..Default::default()
         }
@@ -581,6 +752,56 @@ pub fn text_editor_style(
         placeholder: p.text_muted,
         value: p.text_primary,
         selection: p.accent_soft,
+    }
+}
+
+pub fn pick_list_style(p: Palette) -> impl Fn(&Theme, pick_list::Status) -> pick_list::Style {
+    move |_, status| {
+        let border_c = match status {
+            pick_list::Status::Opened { .. } => p.accent,
+            pick_list::Status::Hovered => p.border_strong,
+            pick_list::Status::Active => p.border,
+        };
+        pick_list::Style {
+            text_color: p.text_primary,
+            placeholder_color: p.text_muted,
+            handle_color: p.text_secondary,
+            background: p.bg_input.into(),
+            border: Border {
+                color: border_c,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+        }
+    }
+}
+
+pub fn toggler_style(p: Palette) -> impl Fn(&Theme, toggler::Status) -> toggler::Style {
+    move |_, status| {
+        let is_toggled = matches!(
+            status,
+            toggler::Status::Active { is_toggled: true }
+                | toggler::Status::Hovered { is_toggled: true }
+                | toggler::Status::Disabled { is_toggled: true }
+        );
+        let bg = if is_toggled { p.accent } else { p.bg_elevated };
+        let bg_border = if is_toggled { p.accent } else { p.border_strong };
+        let fg = if is_toggled {
+            p.on_accent()
+        } else {
+            p.text_secondary
+        };
+        toggler::Style {
+            background: bg.into(),
+            background_border_width: 1.0,
+            background_border_color: bg_border,
+            foreground: fg.into(),
+            foreground_border_width: 0.0,
+            foreground_border_color: Color::TRANSPARENT,
+            text_color: Some(p.text_primary),
+            border_radius: None,
+            padding_ratio: 0.15,
+        }
     }
 }
 

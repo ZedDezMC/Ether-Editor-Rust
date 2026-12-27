@@ -13,6 +13,8 @@ pub struct GrowthChart {
     pub max_value: i32,
     pub accent: Color,
     pub palette: Palette,
+    pub reveal_progress: f32,
+    pub point_scales: [f32; 5],
 }
 
 #[derive(Debug, Default)]
@@ -120,41 +122,80 @@ impl<M> canvas::Program<M> for GrowthChart {
             })
             .collect();
 
-        // Translucent area fill under line
-        if coords.len() >= 2 {
-            let baseline_y = pad_top + plot_h;
-            let area = Path::new(|b| {
-                b.move_to(Point::new(coords[0].x, baseline_y));
-                for pt in &coords {
-                    b.line_to(*pt);
-                }
-                b.line_to(Point::new(coords[coords.len() - 1].x, baseline_y));
-                b.close();
-            });
-            frame.fill(
-                &area,
-                Color {
-                    a: 0.14,
-                    ..self.accent
-                },
+        // Fixed vertical gridlines at each data point
+        let v_grid_color = Color {
+            a: 0.28,
+            ..self.palette.border
+        };
+        for pt in &coords {
+            let v_line = Path::line(
+                Point::new(pt.x, pad_top),
+                Point::new(pt.x, pad_top + plot_h),
             );
-
-            // Crisp line path
-            let line_path = Path::new(|b| {
-                b.move_to(coords[0]);
-                for pt in coords.iter().skip(1) {
-                    b.line_to(*pt);
-                }
-            });
             frame.stroke(
-                &line_path,
-                Stroke::default().with_color(self.accent).with_width(2.2),
+                &v_line,
+                Stroke::default().with_color(v_grid_color).with_width(1.0),
             );
         }
 
-        // X-axis labels & vertices
+        // Translucent area fill & progressive path reveal
+        let reveal = 1.0_f32 - (1.0_f32 - self.reveal_progress.clamp(0.0, 1.0)).powi(3);
+        if coords.len() >= 2 && reveal > 0.001 {
+            let total_segs = (coords.len() - 1) as f32;
+            let seg_pos = (reveal * total_segs).clamp(0.0, total_segs);
+            let full_segs = (seg_pos.floor() as usize).min(coords.len() - 1);
+            let frac = seg_pos - full_segs as f32;
+
+            let mut visible: Vec<Point> = coords[..=full_segs].to_vec();
+            if full_segs + 1 < coords.len() && frac > 0.0001 {
+                let a = coords[full_segs];
+                let b = coords[full_segs + 1];
+                visible.push(Point::new(
+                    a.x + (b.x - a.x) * frac,
+                    a.y + (b.y - a.y) * frac,
+                ));
+            }
+
+            if visible.len() >= 2 {
+                let baseline_y = pad_top + plot_h;
+                let area = Path::new(|b| {
+                    b.move_to(Point::new(visible[0].x, baseline_y));
+                    for pt in &visible {
+                        b.line_to(*pt);
+                    }
+                    b.line_to(Point::new(visible[visible.len() - 1].x, baseline_y));
+                    b.close();
+                });
+                frame.fill(
+                    &area,
+                    Color {
+                        a: 0.14 * reveal.clamp(0.25, 1.0),
+                        ..self.accent
+                    },
+                );
+
+                let line_path = Path::new(|b| {
+                    b.move_to(visible[0]);
+                    for pt in visible.iter().skip(1) {
+                        b.line_to(*pt);
+                    }
+                });
+                frame.stroke(
+                    &line_path,
+                    Stroke::default().with_color(self.accent).with_width(2.2),
+                );
+            }
+        }
+
+        // X-axis labels & vertices with spring pop
         for (i, pt) in coords.iter().enumerate() {
             let is_hov = state.hovered_idx == Some(i);
+            let pop_scale = self
+                .point_scales
+                .get(i)
+                .copied()
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.35);
 
             if is_hov {
                 let guide = Path::line(
@@ -170,11 +211,21 @@ impl<M> canvas::Program<M> for GrowthChart {
                         })
                         .with_width(1.0),
                 );
+                frame.fill(
+                    &Path::circle(*pt, 10.5),
+                    Color {
+                        a: 0.18,
+                        ..self.accent
+                    },
+                );
             }
 
-            let radius = if is_hov { 6.0 } else { 4.2 };
-            frame.fill(&Path::circle(*pt, radius + 1.8), self.palette.bg_surface);
-            frame.fill(&Path::circle(*pt, radius), self.accent);
+            let base_r = if is_hov { 6.0 } else { 4.2 };
+            let radius = base_r * pop_scale;
+            if radius > 0.3 {
+                frame.fill(&Path::circle(*pt, radius + 1.8), self.palette.bg_surface);
+                frame.fill(&Path::circle(*pt, radius), self.accent);
+            }
 
             if let Some(date_lbl) = self.dates.get(i) {
                 let x_offset = if i == 0 {

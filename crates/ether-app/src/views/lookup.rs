@@ -8,6 +8,7 @@ use ether_core::session::LookupFlag;
 use ether_core::strings::{self, common as sc, lookup as sl};
 
 use crate::icons::Icon;
+use crate::motion_box::{MotionBox, sliding_pill_bar};
 use crate::theme::{self, Palette};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,29 +80,48 @@ pub struct LookupDrawerProps<'a> {
     pub prose_count: usize,
     pub bulk_prompt_template: &'a text_editor::Content,
     pub bulk_paste_output: &'a text_editor::Content,
+    // Motion
+    pub tab_pill_pos: f32,
+    pub flag_pop: f32,
+    pub glossary_pop: f32,
+    pub reduced: bool,
 }
 
 pub fn view_lookup_drawer<'a>(props: LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
     let p = props.palette;
 
     let tbtn = |tab: LookupTab, lbl: &'static str| {
-        button(text(lbl).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
-            .padding([6, 11])
-            .on_press(LookupMsg::SwitchTab(tab))
-            .style(theme::segmented_tab_btn(p, props.active_tab == tab))
+        button(
+            container(text(lbl).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+                .width(Fill)
+                .align_x(Alignment::Center),
+        )
+        .width(iced::FillPortion(1))
+        .padding([6, 6])
+        .on_press(LookupMsg::SwitchTab(tab))
+        .style(theme::pill_tab_btn(p, props.active_tab == tab))
     };
 
-    let header = row![
+    let tabs_row = row![
         tbtn(LookupTab::Database, sl::TAB_DB),
         tbtn(LookupTab::Glossary, sl::TAB_GLOSSARY),
         tbtn(LookupTab::BulkPrompt, sl::TAB_BULK),
-        space::horizontal(),
+    ]
+    .width(Fill)
+    .align_y(Alignment::Center);
+
+    let tabs = container(sliding_pill_bar(p, 3, props.tab_pill_pos, 7.0, tabs_row))
+        .width(Fill)
+        .height(Length::Fixed(34.0));
+
+    let header = row![
+        tabs,
         button(Icon::Close.view(15.0, p.text_secondary))
             .padding(6)
             .on_press(LookupMsg::CloseDrawer)
             .style(theme::ghost_btn(p, false)),
     ]
-    .spacing(5)
+    .spacing(6)
     .align_y(Alignment::Center);
 
     let body: Element<'a, LookupMsg> = match props.active_tab {
@@ -161,7 +181,7 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
             .padding([7, 9])
             .on_press(LookupMsg::DbToggleCaseSensitive)
             .style(theme::ghost_btn(p, props.db_case_sensitive)),
-        button(Icon::Search.view(16.0, theme::hex(0x09, 0x0d, 0x14)))
+        button(Icon::Search.view(16.0, p.on_accent()))
             .padding([8, 11])
             .on_press(LookupMsg::DbSearchSubmit)
             .style(theme::primary_btn(p)),
@@ -226,6 +246,7 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
 
     if !props.flags.is_empty() {
         let mut frow = row![].spacing(4);
+        let last_idx = props.flags.len().saturating_sub(1);
         for (idx, fl) in props.flags.iter().enumerate() {
             let is_act = idx as i32 == props.active_flag_index;
             let col_c = if fl.is_done {
@@ -248,27 +269,36 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
                         .join(",")
                 )
             };
-            frow = frow.push(
-                row![
-                    button(
-                        text(format!("#{} {}{line_hint}", idx + 1, fl.phrase))
-                            .size(10)
-                            .color(col_c),
-                    )
-                    .padding([3, 7])
-                    .on_press(LookupMsg::SelectLookupFlag(idx))
-                    .style(theme::ghost_btn(p, is_act)),
-                    button(Icon::Check.view(10.0, if fl.is_done { p.success } else { p.text_muted }))
-                        .padding([3, 4])
-                        .on_press(LookupMsg::ToggleLookupFlagDone(idx))
-                        .style(theme::ghost_btn(p, false)),
-                    button(Icon::Close.view(10.0, p.text_muted))
-                        .padding([3, 4])
-                        .on_press(LookupMsg::RemoveLookupFlag(idx))
-                        .style(theme::ghost_btn(p, false)),
-                ]
-                .spacing(1),
-            );
+            let chip: Element<'a, LookupMsg> = row![
+                button(
+                    text(format!("#{} {}{line_hint}", idx + 1, fl.phrase))
+                        .size(10)
+                        .color(col_c),
+                )
+                .padding([3, 7])
+                .on_press(LookupMsg::SelectLookupFlag(idx))
+                .style(theme::ghost_btn(p, is_act)),
+                button(Icon::Check.view(10.0, if fl.is_done { p.success } else { p.text_muted }))
+                    .padding([3, 4])
+                    .on_press(LookupMsg::ToggleLookupFlagDone(idx))
+                    .style(theme::ghost_btn(p, false)),
+                button(Icon::Close.view(10.0, p.text_muted))
+                    .padding([3, 4])
+                    .on_press(LookupMsg::RemoveLookupFlag(idx))
+                    .style(theme::ghost_btn(p, false)),
+            ]
+            .spacing(1)
+            .into();
+
+            if idx == last_idx && !props.reduced && (props.flag_pop - 1.0).abs() > 0.002 {
+                frow = frow.push(
+                    MotionBox::new(chip)
+                        .scale(0.86 + 0.14 * props.flag_pop)
+                        .offset(0.0, (1.0 - props.flag_pop) * -6.0),
+                );
+            } else {
+                frow = frow.push(chip);
+            }
         }
         flags_col = flags_col.push(
             scrollable(frow)
@@ -472,39 +502,48 @@ fn view_glossary_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg
     if props.glossary_items.is_empty() {
         list = list.push(text(sl::GLOSSARY_EMPTY).size(theme::TEXT_CONTROL).color(p.text_secondary));
     } else {
-        for (cat, en, vi) in props.glossary_items {
-            list = list.push(
-                container(
-                    row![
-                        column![
-                            row![
-                                text(cat.to_uppercase()).font(theme::FONT_SEMIBOLD).size(12).color(p.accent),
-                                text(en).size(theme::TEXT_META).color(p.text_secondary),
-                            ]
-                            .spacing(6),
-                            text(vi).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL).color(p.text_primary),
+        for (idx, (cat, en, vi)) in props.glossary_items.iter().enumerate() {
+            let card: Element<'a, LookupMsg> = container(
+                row![
+                    column![
+                        row![
+                            text(cat.to_uppercase()).font(theme::FONT_SEMIBOLD).size(12).color(p.accent),
+                            text(en).size(theme::TEXT_META).color(p.text_secondary),
                         ]
-                        .spacing(3)
-                        .width(Fill),
-                        button(Icon::Copy.view(14.0, p.text_secondary))
-                            .padding(5)
-                            .on_press(LookupMsg::CopyText(vi.clone()))
-                            .style(theme::ghost_btn(p, false)),
-                        button(Icon::Trash.view(14.0, p.danger))
-                            .padding(5)
-                            .on_press(LookupMsg::GlossaryRemoveTerm {
-                                category: cat.clone(),
-                                source: en.clone(),
-                            })
-                            .style(theme::ghost_btn(p, false)),
+                        .spacing(6),
+                        text(vi).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL).color(p.text_primary),
                     ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-                )
-                .padding([8, 10])
-                .width(Fill)
-                .style(theme::subpanel_style(p)),
-            );
+                    .spacing(3)
+                    .width(Fill),
+                    button(Icon::Copy.view(14.0, p.text_secondary))
+                        .padding(5)
+                        .on_press(LookupMsg::CopyText(vi.clone()))
+                        .style(theme::ghost_btn(p, false)),
+                    button(Icon::Trash.view(14.0, p.danger))
+                        .padding(5)
+                        .on_press(LookupMsg::GlossaryRemoveTerm {
+                            category: cat.clone(),
+                            source: en.clone(),
+                        })
+                        .style(theme::ghost_btn(p, false)),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 10])
+            .width(Fill)
+            .style(theme::subpanel_style(p))
+            .into();
+
+            if idx == 0 && !props.reduced && (props.glossary_pop - 1.0).abs() > 0.002 {
+                list = list.push(
+                    MotionBox::new(card)
+                        .scale(0.92 + 0.08 * props.glossary_pop)
+                        .offset(0.0, (1.0 - props.glossary_pop) * -8.0),
+                );
+            } else {
+                list = list.push(card);
+            }
         }
     }
 
@@ -541,7 +580,7 @@ fn view_bulk_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
             .style(theme::text_editor_style(p)),
         button(
             row![
-                Icon::Copy.view(15.0, theme::hex(0x09, 0x0d, 0x14)),
+                Icon::Copy.view(15.0, p.on_accent()),
                 text(strings::fmt(sl::BULK_BTN_COPY_PROMPT, &[("count", &pcnt)]))
                     .font(theme::FONT_SEMIBOLD)
                     .size(theme::TEXT_CONTROL),

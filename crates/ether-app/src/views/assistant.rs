@@ -1,13 +1,15 @@
+use iced::Radians;
 use iced::widget::{
     button, column, container, mouse_area, row, scrollable, space, text, text_input,
 };
-use iced::{Alignment, Element, Fill, FillPortion, Length};
+use iced::{Alignment, Color, Element, Fill, FillPortion, Length};
 
 use ether_core::assistant::AssistantScan;
 use ether_core::strings::{self, assistant as sas, common as sc, translate as st};
 
 use crate::icons::Icon;
-use crate::theme::{self, Palette, parse_hex_color};
+use crate::motion_box::{MotionBox, sliding_pill_bar};
+use crate::theme::{self, Palette, lerp_color, parse_hex_color};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssistantTab {
@@ -83,11 +85,6 @@ pub struct AssistantViewProps<'a> {
     pub active_tab: AssistantTab,
     pub scan: &'a AssistantScan,
     pub drawer_open: bool,
-    pub open_wikilinks: bool,
-    pub open_infobox: bool,
-    pub open_templates: bool,
-    pub open_auto_rules: bool,
-    pub open_refs: bool,
     pub has_backup_wikilink: bool,
     pub has_backup_infobox: bool,
     pub has_backup_template: bool,
@@ -99,6 +96,15 @@ pub struct AssistantViewProps<'a> {
     pub new_iw_lang: &'a str,
     pub new_iw_title: &'a str,
     pub dragging_pill: Option<&'a DraggingPill>,
+    // Motion
+    pub tab_pill_pos: f32,
+    pub acc_wikilinks: f32,
+    pub acc_infobox: f32,
+    pub acc_templates: f32,
+    pub acc_auto_rules: f32,
+    pub acc_refs: f32,
+    pub flash: Option<(&'a str, bool, f32)>,
+    pub reduced: bool,
 }
 
 pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, AssistantMsg> {
@@ -113,20 +119,35 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
 
     let tab_btn = |tab: AssistantTab, label: String| {
         let active = props.active_tab == tab;
-        button(text(label).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
-            .padding([7, 13])
-            .on_press(AssistantMsg::SwitchTab(tab))
-            .style(theme::segmented_tab_btn(p, active))
+        button(
+            container(text(label).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
+                .width(Fill)
+                .align_x(Alignment::Center),
+        )
+        .width(FillPortion(1))
+        .padding([6, 10])
+        .on_press(AssistantMsg::SwitchTab(tab))
+        .style(theme::pill_tab_btn(p, active))
     };
 
     let auto_s = auto_total.to_string();
     let iw_s = iw_total.to_string();
     let prose_s = prose_total.to_string();
-    let mut header = row![
-        Icon::Sparkles.view(17.0, p.accent),
+    let tabs_row = row![
         tab_btn(AssistantTab::Auto, strings::fmt(sas::TAB_AUTO, &[("count", &auto_s)])),
         tab_btn(AssistantTab::Interwiki, strings::fmt(sas::TAB_INTERWIKI, &[("count", &iw_s)])),
         tab_btn(AssistantTab::Prose, strings::fmt(sas::TAB_PROSE, &[("count", &prose_s)])),
+    ]
+    .width(Length::Fixed(380.0))
+    .align_y(Alignment::Center);
+
+    let tabs_bar = container(sliding_pill_bar(p, 3, props.tab_pill_pos, 7.0, tabs_row))
+        .width(Length::Fixed(380.0))
+        .height(Length::Fixed(35.0));
+
+    let mut header = row![
+        Icon::Sparkles.view(17.0, p.accent),
+        tabs_bar,
         space::horizontal(),
         button(
             row![
@@ -141,7 +162,7 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
         .style(theme::subtle_btn(p)),
         button(
             row![
-                Icon::Check.view(15.0, theme::hex(0x09, 0x0d, 0x14)),
+                Icon::Check.view(15.0, p.on_accent()),
                 text(sas::BTN_APPLY_ALL).font(theme::FONT_SEMIBOLD).size(theme::TEXT_META),
             ]
             .spacing(6)
@@ -213,6 +234,16 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
         strings::fmt(tpl, &[("total", &t), ("manual", &m), ("matched", &k)])
     };
 
+    let flash_for = |key: &str| -> Option<(bool, f32)> {
+        props.flash.and_then(|(tag, pos, inten)| {
+            if tag == key || tag == "all" {
+                Some((pos, inten))
+            } else {
+                None
+            }
+        })
+    };
+
     // 1. Wikilinks Block
     let wl_manual = scan
         .wikilinks
@@ -223,11 +254,13 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
     col = col.push(collapsible_block(
         p,
         fmt_blk(sas::BLOCK_WIKILINKS, scan.wikilinks.len(), wl_manual, wl_matched),
-        props.open_wikilinks,
+        props.acc_wikilinks,
+        flash_for("wikilinks"),
+        props.reduced,
         AssistantMsg::ToggleBlock(AutoBlock::Wikilinks),
         AssistantMsg::ApplyWikilinks,
         props.has_backup_wikilink.then_some(AssistantMsg::RevertWikilinks),
-        view_wikilinks_content(p, scan),
+        view_wikilinks_content(p.with_alpha(props.acc_wikilinks.clamp(0.0, 1.0)), scan),
     ));
 
     // 2. Infobox Block
@@ -240,11 +273,13 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
     col = col.push(collapsible_block(
         p,
         fmt_blk(sas::BLOCK_INFOBOX, scan.infobox.len(), ib_manual, ib_matched),
-        props.open_infobox,
+        props.acc_infobox,
+        flash_for("infobox"),
+        props.reduced,
         AssistantMsg::ToggleBlock(AutoBlock::Infobox),
         AssistantMsg::ApplyInfobox,
         props.has_backup_infobox.then_some(AssistantMsg::RevertInfobox),
-        view_infobox_content(p, scan),
+        view_infobox_content(p.with_alpha(props.acc_infobox.clamp(0.0, 1.0)), scan),
     ));
 
     // 3. Templates Block (5-column table)
@@ -257,11 +292,13 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
     col = col.push(collapsible_block(
         p,
         fmt_blk(sas::BLOCK_TEMPLATES, scan.templates.len(), tp_manual, tp_matched),
-        props.open_templates,
+        props.acc_templates,
+        flash_for("templates"),
+        props.reduced,
         AssistantMsg::ToggleBlock(AutoBlock::Templates),
         AssistantMsg::ApplyTemplates,
         props.has_backup_template.then_some(AssistantMsg::RevertTemplates),
-        view_templates_table(p, scan),
+        view_templates_table(p.with_alpha(props.acc_templates.clamp(0.0, 1.0)), scan),
     ));
 
     // 4. Auto Rules Block
@@ -274,29 +311,43 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
     col = col.push(collapsible_block(
         p,
         fmt_blk(sas::BLOCK_AUTO_RULES, scan.auto_rules.len(), ar_manual, ar_matched),
-        props.open_auto_rules,
+        props.acc_auto_rules,
+        flash_for("auto"),
+        props.reduced,
         AssistantMsg::ToggleBlock(AutoBlock::AutoRules),
         AssistantMsg::ApplyAutoRules,
         props.has_backup_auto.then_some(AssistantMsg::RevertAutoRules),
-        view_auto_rules_content(p, scan),
+        view_auto_rules_content(p.with_alpha(props.acc_auto_rules.clamp(0.0, 1.0)), scan),
     ));
 
     col.into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collapsible_block<'a>(
     p: Palette,
     title: String,
-    is_open: bool,
+    open_t: f32,
+    flash: Option<(bool, f32)>,
+    reduced: bool,
     on_toggle: AssistantMsg,
     on_apply: AssistantMsg,
     on_revert: Option<AssistantMsg>,
     body: Element<'a, AssistantMsg>,
 ) -> Element<'a, AssistantMsg> {
+    let t = open_t.clamp(0.0, 1.0);
+    let chev_angle = if reduced {
+        if t >= 0.5 { std::f32::consts::FRAC_PI_2 } else { 0.0 }
+    } else {
+        t * std::f32::consts::FRAC_PI_2
+    };
+
     let mut header = row![
         button(
             row![
-                text(if is_open { "▾" } else { "▸" }).size(14).color(p.accent),
+                Icon::ChevronRight
+                    .view(14.0, p.accent)
+                    .rotation(Radians(chev_angle)),
                 text(title).font(theme::FONT_SEMIBOLD).size(theme::TEXT_BODY).color(p.text_primary),
             ]
             .spacing(8)
@@ -327,19 +378,42 @@ fn collapsible_block<'a>(
     );
 
     let mut card = column![header].spacing(10);
-    if is_open {
-        card = card.push(
+    if t > 0.02 {
+        let p_body = p.with_alpha(t);
+        let reveal_content = column![
             container(space::vertical().height(1))
                 .width(Fill)
-                .style(theme::divider_style(p)),
-        );
-        card = card.push(body);
+                .style(theme::divider_style(p_body)),
+            body,
+        ]
+        .spacing(10);
+
+        let animated_body: Element<'a, AssistantMsg> = if reduced || t >= 0.995 {
+            reveal_content.into()
+        } else {
+            MotionBox::new(reveal_content)
+                .offset(0.0, (1.0 - t) * -8.0)
+                .clip(true)
+                .into()
+        };
+        card = card.push(animated_body);
     }
 
     container(card)
         .padding([12, 14])
         .width(Fill)
-        .style(theme::card_style(p))
+        .style(move |th| {
+            let mut st = theme::card_style(p)(th);
+            if let Some((positive, inten)) = flash {
+                let tint_col = if positive { p.success } else { p.warning };
+                let soft_col = if positive { p.success_soft } else { p.warning_soft };
+                let amt = (inten * 0.65).clamp(0.0, 0.75);
+                let bg = lerp_color(p.bg_surface, Color { a: 1.0, ..soft_col }, amt * 0.45);
+                st.background = Some(bg.into());
+                st.border.color = lerp_color(p.border, tint_col, amt);
+            }
+            st
+        })
         .into()
 }
 
@@ -707,10 +781,19 @@ fn view_prose_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMs
             );
         }
         let rcnt = props.scan.refs.len().to_string();
+        let ref_flash = props.flash.and_then(|(tag, pos, inten)| {
+            if tag == "refs" || tag == "all" {
+                Some((pos, inten))
+            } else {
+                None
+            }
+        });
         col = col.push(collapsible_block(
             p,
             strings::fmt(sas::REFS_BLOCK_TITLE, &[("count", &rcnt)]),
-            props.open_refs,
+            props.acc_refs,
+            ref_flash,
+            props.reduced,
             AssistantMsg::ToggleRefsSection,
             AssistantMsg::ApplyRefs,
             props.has_backup_ref.then_some(AssistantMsg::RevertRefs),

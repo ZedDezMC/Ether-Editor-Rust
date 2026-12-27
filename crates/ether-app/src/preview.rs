@@ -333,11 +333,41 @@ pub fn open_html_in_browser_fallback(html: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Checks whether Microsoft Edge WebView2 Runtime is installed and returns its version string.
+pub fn detect_webview2_version() -> Option<String> {
+    wry::webview_version()
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Launches a downloaded installer via Windows shell (`cmd /C start`) so UAC elevation works cleanly.
+pub fn launch_installer(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 pub fn open_url_in_browser(target: &str) {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", "", target])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
 }

@@ -56,9 +56,12 @@ fn reads_real_repo_glossary_and_versions() {
 
     let dl = DownloadService::new(&root);
     let versions = dl.load_versions();
-    assert_eq!(versions.get("hsr").map(String::as_str), Some("v4.6"));
-    assert_eq!(versions.get("genshin").map(String::as_str), Some("v7.1"));
-    assert_eq!(versions.get("zzz_detected").map(String::as_str), Some("v3.2"));
+    for key in ["hsr", "genshin", "zzz_detected"] {
+        let v = versions
+            .get(key)
+            .unwrap_or_else(|| panic!("missing key '{key}' in gamedata/versions.json"));
+        assert!(v.starts_with('v'), "unexpected version format for '{key}': {v}");
+    }
 }
 
 #[test]
@@ -435,7 +438,11 @@ fn assistant_rules_logic_and_queue_parsing() {
     );
     assert_eq!(
         logic.translate_prefix_speaker("Wave 2", "hsr", "en_to_vi"),
-        "Đợt 2"
+        "Lượt 2"
+    );
+    assert_eq!(
+        logic.translate_prefix_speaker("Wave 4", "hsr", "en_to_vi"),
+        "Đợt 4"
     );
     assert_eq!(
         localize_stat_annotation("(20% CRIT Rate, 2 Turns)"),
@@ -649,4 +656,138 @@ fn strings_toml_catalog_validation_and_fmt() {
         strings::fmt("Chưa thấy {{Other Languages}} ở {tab}", &[("tab", "Kafka")]),
         "Chưa thấy {{Other Languages}} ở Kafka"
     );
+}
+
+#[test]
+fn onboarding_first_run_and_legacy_upgrade_detection() {
+    let tmp = TempDir::new().unwrap();
+
+    // Fresh install: no app_settings.json -> onboarding runs only when no games installed
+    let fresh = AppSettingsConfig::load_from_dir(tmp.path());
+    assert!(!fresh.onboarding_completed);
+    assert!(fresh.should_run_onboarding(false));
+    assert!(!fresh.should_run_onboarding(true));
+
+    // Legacy app_settings.json without OnboardingCompleted -> treated as already onboarded
+    fs::write(
+        tmp.path().join("app_settings.json"),
+        r#"{"FontSize": "14 (Mặc định)"}"#,
+    )
+    .unwrap();
+    let legacy = AppSettingsConfig::load_from_dir(tmp.path());
+    assert!(legacy.onboarding_completed);
+    assert!(!legacy.should_run_onboarding(false));
+
+    // Explicit OnboardingCompleted: false respects flag unless BotUser or games exist
+    fs::write(
+        tmp.path().join("app_settings.json"),
+        r#"{"OnboardingCompleted": false, "BotUser": ""}"#,
+    )
+    .unwrap();
+    let explicit = AppSettingsConfig::load_from_dir(tmp.path());
+    assert!(!explicit.onboarding_completed);
+    assert!(explicit.should_run_onboarding(false));
+
+    let mut completed = explicit;
+    completed.onboarding_completed = true;
+    completed.save_to_dir(tmp.path()).unwrap();
+    let reloaded = AppSettingsConfig::load_from_dir(tmp.path());
+    assert!(reloaded.onboarding_completed);
+    assert!(!reloaded.should_run_onboarding(false));
+}
+
+#[test]
+fn embedded_guides_catalog_loads_and_resolves() {
+    use ether_core::guides::{ALL_GUIDES, find_guide, find_image};
+
+    assert!(ALL_GUIDES.len() >= 2);
+    for g in ALL_GUIDES {
+        assert!(!g.id.is_empty());
+        assert!(!g.title.is_empty());
+        assert!(!g.category.is_empty());
+        assert!(!g.markdown.trim().is_empty());
+    }
+    let bot = find_guide("botpassword").expect("botpassword guide embedded");
+    assert!(bot.markdown.contains("BotPasswords"));
+    assert!(find_guide("troubleshooting").is_some());
+    assert!(find_image("images/does-not-exist.png").is_none());
+}
+
+#[test]
+fn delete_game_data_with_progress_chunks_and_vacuums() {
+    let tmp = TempDir::new().unwrap();
+    let db = DatabaseService::new(tmp.path());
+    db.create_tables().unwrap();
+
+    // Seed two games via JSON + populate
+    let gd = tmp.path().join("gamedata");
+    fs::create_dir_all(&gd).unwrap();
+    fs::write(
+        gd.join("hsr.json"),
+        r#"{"1":{"name_en":"Kafka","name_vi":"Kafka","description_en":"","description_vi":""},"2":{"name_en":"Blade","name_vi":"Blade","description_en":"","description_vi":""}}"#,
+    )
+    .unwrap();
+    fs::write(
+        gd.join("genshin.json"),
+        r#"{"10":{"name_en":"Furina","name_vi":"Furina","description_en":"","description_vi":""}}"#,
+    )
+    .unwrap();
+    db.populate_games_table().unwrap();
+    db.populate_game_data_from_json(None, |_, _| {}).unwrap();
+    assert!(db.has_game_data("hsr"));
+    assert!(db.has_game_data("genshin"));
+
+    let mut progress_steps = Vec::new();
+    db.delete_game_data_with_progress("hsr", true, |_msg, pct| {
+        progress_steps.push(pct);
+    })
+    .unwrap();
+
+    assert!(!progress_steps.is_empty());
+    assert_eq!(*progress_steps.last().unwrap(), 100);
+    assert!(progress_steps.windows(2).all(|w| w[0] <= w[1]));
+    assert!(!db.has_game_data("hsr"));
+    assert!(db.has_game_data("genshin"));
+}
+
+#[test]
+fn parse_content_range_total_extracts_byte_length() {
+    use ether_core::download::parse_content_range_total;
+    assert_eq!(parse_content_range_total("bytes 0-0/45678901"), Some(45_678_901));
+    assert_eq!(parse_content_range_total("bytes 0-0/*"), None);
+    assert_eq!(parse_content_range_total("invalid"), None);
+}
+
+#[test]
+fn embedded_credits_catalog_loads_cleanly() {
+    use ether_core::credits;
+
+    assert!(!credits::GROUPS.is_empty());
+    assert!(!credits::DISCLAIMER.is_empty());
+    assert!(credits::REPO_URL.starts_with("https://"));
+    for grp in credits::GROUPS {
+        assert!(!grp.title.is_empty());
+        assert!(!grp.items.is_empty());
+        for item in grp.items {
+            assert!(!item.name.is_empty());
+        }
+    }
+}
+
+#[test]
+fn glossary_seeds_default_on_fresh_dir_and_preserves_user_edits() {
+    let tmp = TempDir::new().unwrap();
+    let mut svc = GlossaryService::new(tmp.path());
+
+    // First launch in a clean directory seeds default glossary on disk
+    assert!(tmp.path().join("data").join("priority_glossary.json").is_file());
+    assert_eq!(svc.lookup_ci("Dialogue"), Some("Lời Thoại"));
+
+    // User adds a custom term and saves; subsequent launches must keep it
+    svc.add_term("global", "CustomTermXYZ", "Thuật Ngữ Tùy Chỉnh");
+    svc.save().unwrap();
+
+    let reloaded = GlossaryService::new(tmp.path());
+    assert_eq!(reloaded.lookup_ci("CustomTermXYZ"), Some("Thuật Ngữ Tùy Chỉnh"));
+    assert_eq!(reloaded.lookup_ci("Dialogue"), Some("Lời Thoại"));
 }

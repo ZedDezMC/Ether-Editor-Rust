@@ -1,11 +1,13 @@
 pub mod assistant;
 pub mod calendar;
 pub mod converter;
+pub mod credits;
 pub mod database;
 pub mod discord_rpc;
 pub mod download;
 pub mod fandom_api;
 pub mod glossary;
+pub mod guides;
 pub mod history;
 pub mod logger;
 pub mod logic;

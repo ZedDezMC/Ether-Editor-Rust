@@ -1,0 +1,29 @@
+[
+  {
+    "id": "botpassword",
+    "title": "Hướng dẫn tạo và cấu hình BotPassword",
+    "category": "Thiết lập",
+    "summary": "Tạo BotPassword trên và gắn vào Ether Editor để xuất bản bài trực tiếp",
+    "updated": "2026-12-27",
+    "file": "botpassword.md",
+    "keywords": "bot password botpassword fandom dang bai xuat ban publish login quyen dpapi"
+  },
+  {
+    "id": "troubleshooting",
+    "title": "Hỏi đáp lỗi thường gặp",
+    "category": "Xử lý lỗi",
+    "summary": "Cách xử lý các lỗi thường gặp như thiếu WebView2, tại sao khôi dùng được BotPassword, vân vân và vân vân...",
+    "updated": "2026-12-27",
+    "file": "troubleshooting.md",
+    "keywords": "loi webview2 preview bot conflict xung dot textmap download cap nhat sua loi"
+  },
+  {
+    "id": "reportingbugs",
+    "title": "App lỗi, báo ai?",
+    "category": "Hỗ trợ",
+    "summary": "Vì app là miễn phí, mã nguồn mở, bạn có thể báo cáo lỗi cho chúng mình để chúng mình khắc phục",
+    "updated": "2026-12-27",
+    "file": "reportingbugs.md",
+    "keywords": "loi author contributor loi app"
+  }
+]

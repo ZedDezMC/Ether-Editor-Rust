@@ -1,0 +1,65 @@
+{
+  "subtitle": "Bản fork tối ưu trên Rust từ EtherEditor gốc, hỗ trợ biên tập wiki game nhà HoYo",
+  "repo_url": "https://github.com/ZedDezMC/Ether-Editor-Rust/releases",
+  "license_url": "https://github.com/ZedDezMC/Ether-Editor-Rust/blob/main/LICENSE",
+  "disclaimer": "Ether Editor là công cụ miễn phí, mã nguồn mở do cộng đồng phát triển và không có bất kỳ liên kết chính thức nào với HoYoverse / Cognosphere hay Fandom. Toàn bộ tên gọi, hình ảnh và tài nguyên game thuộc bản quyền của chủ sở hữu tương ứng.",
+  "groups": [
+    {
+      "id": "team",
+      "title": "Đội ngũ phát triển",
+      "items": [
+        {
+          "name": "dungbanem/AcidCarbonic",
+          "role": "Tác giả dự án gốc",
+          "note": "Khởi tạo dự án EtherEditor gốc và là nguồn ý tưởng gốc của dự án - bản Rust này được fork lại và tối ưu từ đây.",
+          "links": [
+            {
+              "label": "Repo gốc",
+              "url": "https://github.com/AcidCarbonic/EtherEditor"
+            },
+            {
+              "label": "GitHub",
+              "url": "https://github.com/AcidCarbonic"
+            }
+          ]
+        },
+        {
+          "name": "meow",
+          "role": "Phát triển và hỗ trợ kỹ thuật",
+          "note": "Tham mưu kỹ thuật, phát triển tính năng trên bản Rust hiện tại và là người đóng góp cho dự án gốc.",
+          "links": [
+            {
+              "label": "Discord",
+              "url": "https://discord.com/users/1493980577542701258"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "community",
+      "title": "Nguồn dữ liệu",
+      "items": [
+        {
+          "name": "Dimbreath",
+          "role": "Nguồn dữ liệu",
+          "note": "Cung cấp kho dữ liệu ngôn ngữ ngoại tuyến cho Genshin Impact, Honkai: Star Rail và Zenless Zone Zero.",
+          "links": [
+            {
+              "label": "Genshin",
+              "url": "https://github.com/DimbreathBot/AnimeGameData"
+            },
+            {
+              "label": "HSR",
+              "url": "https://github.com/DimbreathBot/TurnBasedGameData"
+            },
+            {
+              "label": "ZZZ",
+              "url": "https://git.mero.moe/dimbreath/ZenlessData"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
