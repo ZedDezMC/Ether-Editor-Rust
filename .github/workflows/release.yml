@@ -18,7 +18,9 @@ jobs:
   build-and-release:
     name: Build Windows x64 (Portable ZIP + Per-User Setup)
     runs-on: windows-latest
-    shell: pwsh
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
       - name: Checkout repository
