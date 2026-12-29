@@ -65,13 +65,13 @@ pub fn editor_font(family: &str) -> Font {
 }
 
 /// Deliberate typographic role scale (minimum 13px floor across the entire app).
-pub const TEXT_PAGE_TITLE: f32 = 26.0;
-pub const TEXT_KPI: f32 = 23.0;
-pub const TEXT_MODAL_TITLE: f32 = 18.0;
-pub const TEXT_SECTION_TITLE: f32 = 16.5;
-pub const TEXT_BODY: f32 = 14.5;
-pub const TEXT_CONTROL: f32 = 14.0;
-pub const TEXT_META: f32 = 13.0;
+pub const TEXT_PAGE_TITLE: f32 = 22.0;
+pub const TEXT_KPI: f32 = 20.0;
+pub const TEXT_MODAL_TITLE: f32 = 16.0;
+pub const TEXT_SECTION_TITLE: f32 = 15.0;
+pub const TEXT_BODY: f32 = 14.0;
+pub const TEXT_CONTROL: f32 = 13.0;
+pub const TEXT_META: f32 = 12.0;
 
 /// Zed / Linear minimalist IDE semantic color tokens.
 #[derive(Debug, Clone, Copy)]
@@ -620,19 +620,28 @@ pub fn palette_row_btn(
     selected: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        let bg = match status {
-            button::Status::Hovered if !selected => {
-                Some(Color { a: p.bg_hover.a * 0.65, ..p.bg_hover }.into())
-            }
-            button::Status::Pressed => Some(Color { a: p.bg_active.a * 0.55, ..p.bg_active }.into()),
-            _ => None,
+        let (bg, border_c) = if selected {
+            (
+                Some(p.bg_active.into()),
+                Color {
+                    a: (p.accent.a * 0.45).clamp(0.0, 1.0),
+                    ..p.accent
+                },
+            )
+        } else {
+            let bg = match status {
+                button::Status::Hovered => Some(Color { a: p.bg_hover.a * 0.65, ..p.bg_hover }.into()),
+                button::Status::Pressed => Some(Color { a: p.bg_active.a * 0.55, ..p.bg_active }.into()),
+                _ => None,
+            };
+            (bg, Color::TRANSPARENT)
         };
         button::Style {
             background: bg,
             text_color: p.text_primary,
             border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
+                color: border_c,
+                width: if selected { 1.0 } else { 0.0 },
                 radius: 8.0.into(),
             },
             ..Default::default()
@@ -739,11 +748,22 @@ pub fn input_style(p: Palette) -> impl Fn(&Theme, text_input::Status) -> text_in
     }
 }
 
+pub fn underline_input_style(p: Palette) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_, _status| text_input::Style {
+        background: Color::TRANSPARENT.into(),
+        border: Border::default(),
+        icon: p.text_muted,
+        placeholder: p.text_muted,
+        value: p.text_primary,
+        selection: p.accent_soft,
+    }
+}
+
 pub fn text_editor_style(
     p: Palette,
 ) -> impl Fn(&Theme, text_editor::Status) -> text_editor::Style {
     move |_, _status| text_editor::Style {
-        background: p.bg_surface.into(),
+        background: Color::TRANSPARENT.into(),
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -803,6 +823,12 @@ pub fn toggler_style(p: Palette) -> impl Fn(&Theme, toggler::Status) -> toggler:
             padding_ratio: 0.15,
         }
     }
+}
+
+pub fn thin_v_scroll() -> scrollable::Direction {
+    scrollable::Direction::Vertical(
+        scrollable::Scrollbar::new().width(5).scroller_width(4),
+    )
 }
 
 pub fn thin_scrollable(p: Palette) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {

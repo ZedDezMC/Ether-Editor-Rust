@@ -701,32 +701,7 @@ impl<'a> LogicService<'a> {
             return format!("{eq_left}{gloss_rep}{eq_right}");
         }
 
-        // 2. DB exact match (< 100 chars for description)
-        if let Some(rec) = self
-            .db
-            .get_exact_match_game_data(Some(game_id), &search_header, true)
-        {
-            let picked = if direction == "en_to_vi" {
-                if !rec.name_vi.is_empty() {
-                    Some(rec.name_vi)
-                } else if !rec.description_vi.is_empty() && rec.description_vi.len() < 100 {
-                    Some(rec.description_vi)
-                } else {
-                    None
-                }
-            } else if !rec.name_en.is_empty() {
-                Some(rec.name_en)
-            } else if !rec.description_en.is_empty() && rec.description_en.len() < 100 {
-                Some(rec.description_en)
-            } else {
-                None
-            };
-            if let Some(p) = picked {
-                return format!("{eq_left}{p}{eq_right}");
-            }
-        }
-
-        // 3. Wikilink replacement
+        // 2. Wikilink replacement (headings must NOT fall back to TextMap DB)
         let wl = self.translate_wikilinks_in_string(header_text, game_id, direction);
         if wl != header_text {
             return format!("{eq_left}{wl}{eq_right}");

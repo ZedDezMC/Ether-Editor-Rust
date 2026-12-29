@@ -762,6 +762,7 @@ fn view_recent_and_storage_panel<'a>(
     } else {
         scrollable(list_col)
             .height(Fill)
+            .direction(theme::thin_v_scroll())
             .style(theme::thin_scrollable(p))
             .into()
     };

@@ -301,6 +301,7 @@ pub fn view_settings_modal<'a>(
             container(space::vertical().height(1)).width(Fill).style(theme::divider_style(p_fade)),
             scrollable(container(body).padding([12, 18]))
                 .height(Length::Fixed(540.0))
+                .direction(theme::thin_v_scroll())
                 .style(theme::thin_scrollable(p_fade)),
             container(space::vertical().height(1)).width(Fill).style(theme::divider_style(p_fade)),
             container(footer).padding([10, 18]),

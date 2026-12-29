@@ -5,10 +5,10 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Fill, FillPortion, Length};
 
 use ether_core::assistant::AssistantScan;
-use ether_core::strings::{self, assistant as sas, common as sc, translate as st};
+use ether_core::strings::{self, assistant as sas, common as sc};
 
 use crate::icons::Icon;
-use crate::motion_box::{MotionBox, sliding_pill_bar};
+use crate::motion_box::MotionBox;
 use crate::theme::{self, Palette, lerp_color, parse_hex_color};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,9 +36,12 @@ pub struct DraggingPill {
 #[derive(Debug, Clone)]
 pub enum AssistantMsg {
     SwitchTab(AssistantTab),
+    CloseMask,
+    AutoLookupAll,
     Rescan,
     ToggleDrawer,
     ToggleBlock(AutoBlock),
+    ToggleHideMatched(AutoBlock),
     ToggleRefsSection,
     // Edits
     WikilinkDraftChanged(usize, String),
@@ -76,15 +79,22 @@ pub enum AssistantMsg {
     CancelDragPill,
     AdjustDragWordCount(isize),
     // Lookup bridge
+    #[allow(dead_code)]
     LookupTerm(String),
     PinLookupFlag(String),
+    OpenHomeForDownload,
 }
 
 pub struct AssistantViewProps<'a> {
     pub palette: Palette,
     pub active_tab: AssistantTab,
     pub scan: &'a AssistantScan,
-    pub drawer_open: bool,
+    pub game_db_available: bool,
+    pub scanning: bool,
+    pub auto_lookup_loading: bool,
+    pub hide_matched_wikilinks: bool,
+    pub hide_matched_infobox: bool,
+    pub hide_matched_templates: bool,
     pub has_backup_wikilink: bool,
     pub has_backup_infobox: bool,
     pub has_backup_template: bool,
@@ -119,15 +129,43 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
 
     let tab_btn = |tab: AssistantTab, label: String| {
         let active = props.active_tab == tab;
-        button(
-            container(text(label).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL))
-                .width(Fill)
-                .align_x(Alignment::Center),
+        let top_bar_col = if active { p.accent } else { Color::TRANSPARENT };
+        let btn = button(
+            container(
+                text(label)
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_CONTROL)
+                    .color(if active { p.text_primary } else { p.text_secondary })
+                    .wrapping(text::Wrapping::None),
+            )
+            .width(Fill)
+            .height(Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
         )
-        .width(FillPortion(1))
-        .padding([6, 10])
+        .height(Length::Fixed(42.0))
+        .padding([0, 8])
         .on_press(AssistantMsg::SwitchTab(tab))
-        .style(theme::pill_tab_btn(p, active))
+        .style(move |_t: &iced::Theme, status: button::Status| button::Style {
+            background: match status {
+                button::Status::Hovered if !active => Some(p.bg_hover.into()),
+                _ => None,
+            },
+            text_color: if active { p.text_primary } else { p.text_secondary },
+            border: iced::Border::default(),
+            ..Default::default()
+        });
+        let bottom_line = container(space::horizontal())
+            .width(Fill)
+            .height(Length::Fixed(2.0))
+            .style(move |_| container::Style {
+                background: Some(top_bar_col.into()),
+                ..Default::default()
+            });
+        iced::widget::column![btn.width(Fill), bottom_line]
+            .width(Length::Fixed(136.0))
+            .spacing(0)
+            .align_x(Alignment::Center)
     };
 
     let auto_s = auto_total.to_string();
@@ -138,42 +176,37 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
         tab_btn(AssistantTab::Interwiki, strings::fmt(sas::TAB_INTERWIKI, &[("count", &iw_s)])),
         tab_btn(AssistantTab::Prose, strings::fmt(sas::TAB_PROSE, &[("count", &prose_s)])),
     ]
-    .width(Length::Fixed(380.0))
+    .spacing(2)
     .align_y(Alignment::Center);
 
-    let tabs_bar = container(sliding_pill_bar(p, 3, props.tab_pill_pos, 7.0, tabs_row))
-        .width(Length::Fixed(380.0))
-        .height(Length::Fixed(35.0));
-
+    let _ = props.tab_pill_pos;
     let mut header = row![
-        Icon::Sparkles.view(17.0, p.accent),
-        tabs_bar,
+        tabs_row,
         space::horizontal(),
-        button(
-            row![
-                Icon::Refresh.view(15.0, p.text_secondary),
-                text(sas::BTN_RESCAN).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .padding([7, 12])
-        .on_press(AssistantMsg::Rescan)
-        .style(theme::subtle_btn(p)),
-        button(
-            row![
-                Icon::Check.view(15.0, p.on_accent()),
-                text(sas::BTN_APPLY_ALL).font(theme::FONT_SEMIBOLD).size(theme::TEXT_META),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .padding([7, 13])
-        .on_press(AssistantMsg::ApplyAll)
-        .style(theme::primary_btn(p)),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+
+    if props.active_tab == AssistantTab::Auto {
+        let lookup_label = if props.auto_lookup_loading {
+            "Đang tra..."
+        } else {
+            "Tra cứu DB"
+        };
+        header = header.push(
+            button(
+                row![
+                    Icon::Search.view(14.5, p.accent),
+                    text(lookup_label).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([7, 12])
+            .on_press_maybe((!props.auto_lookup_loading).then_some(AssistantMsg::AutoLookupAll))
+            .style(theme::subtle_btn(p)),
+        );
+    }
 
     if props.has_backup_global {
         header = header.push(
@@ -187,20 +220,20 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
     header = header.push(
         button(
             row![
-                Icon::Book.view(15.0, if props.drawer_open { p.accent } else { p.text_secondary }),
-                text(st::BTN_LOOKUP).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
+                Icon::Check.view(15.0, p.on_accent()),
+                text(sas::BTN_APPLY_ALL).font(theme::FONT_SEMIBOLD).size(theme::TEXT_META),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .padding([7, 12])
-        .on_press(AssistantMsg::ToggleDrawer)
-        .style(theme::ghost_btn(p, props.drawer_open)),
+        .padding([7, 13])
+        .on_press(AssistantMsg::ApplyAll)
+        .style(theme::primary_btn(p)),
     );
 
     let header_bar = container(header)
         .width(Fill)
-        .padding([8, 14])
+        .padding([0, 14])
         .style(theme::chrome_bar_style(p));
 
     let body: Element<'a, AssistantMsg> = match props.active_tab {
@@ -209,15 +242,88 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
         AssistantTab::Prose => view_prose_tab(&props),
     };
 
-    column![
+    let mut body_col = column![
         header_bar,
-        scrollable(container(body).padding([14, 16]).width(Fill))
+        container(space::vertical().height(1))
             .width(Fill)
-            .height(Fill)
-            .style(theme::thin_scrollable(p)),
+            .style(theme::divider_style(p)),
     ]
     .width(Fill)
+    .height(Fill);
+
+    if !props.game_db_available {
+        body_col = body_col.push(
+            container(
+                row![
+                    Icon::Alert.view(15.0, p.warning),
+                    text("Game đang chọn chưa tải dữ liệu TextMap — các mục tự khớp từ DB sẽ tạm trống.")
+                        .size(theme::TEXT_META)
+                        .color(p.text_primary)
+                        .width(Fill),
+                    button(text("Tải dữ liệu").font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+                        .padding([4, 10])
+                        .on_press(AssistantMsg::OpenHomeForDownload)
+                        .style(theme::subtle_btn(p)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding([7, 14])
+            .style(move |_| container::Style {
+                background: Some(p.warning_soft.into()),
+                ..Default::default()
+            }),
+        );
+    }
+
+    let scroll_area: Element<'a, AssistantMsg> = scrollable(container(body).padding([14, 16]).width(Fill))
+        .width(Fill)
+        .height(Fill)
+        .direction(theme::thin_v_scroll())
+        .style(theme::thin_scrollable(p))
+        .into();
+
+    let content_layer: Element<'a, AssistantMsg> = if props.scanning {
+        let freeze_overlay = iced::widget::opaque(
+            container(
+                container(
+                    row![
+                        Icon::Refresh.view(16.0, p.accent),
+                        text("Đang quét & đếm số lượng...")
+                            .font(theme::FONT_MEDIUM)
+                            .size(theme::TEXT_BODY)
+                            .color(p.text_primary),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .padding([12, 20])
+                .style(theme::modal_style(p)),
+            )
+            .width(Fill)
+            .height(Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(theme::backdrop_style(p)),
+        );
+        iced::widget::stack![scroll_area, freeze_overlay]
+            .width(Fill)
+            .height(Fill)
+            .into()
+    } else {
+        scroll_area
+    };
+
+    body_col = body_col.push(content_layer);
+
+    container(body_col)
+    .width(Fill)
     .height(Fill)
+    .style(move |_| container::Style {
+        background: Some(p.bg_app.into()),
+        ..Default::default()
+    })
     .into()
 }
 
@@ -260,7 +366,11 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
         AssistantMsg::ToggleBlock(AutoBlock::Wikilinks),
         AssistantMsg::ApplyWikilinks,
         props.has_backup_wikilink.then_some(AssistantMsg::RevertWikilinks),
-        view_wikilinks_content(p.with_alpha(props.acc_wikilinks.clamp(0.0, 1.0)), scan),
+        view_wikilinks_content(
+            p.with_alpha(props.acc_wikilinks.clamp(0.0, 1.0)),
+            scan,
+            props.hide_matched_wikilinks,
+        ),
     ));
 
     // 2. Infobox Block
@@ -279,7 +389,11 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
         AssistantMsg::ToggleBlock(AutoBlock::Infobox),
         AssistantMsg::ApplyInfobox,
         props.has_backup_infobox.then_some(AssistantMsg::RevertInfobox),
-        view_infobox_content(p.with_alpha(props.acc_infobox.clamp(0.0, 1.0)), scan),
+        view_infobox_content(
+            p.with_alpha(props.acc_infobox.clamp(0.0, 1.0)),
+            scan,
+            props.hide_matched_infobox,
+        ),
     ));
 
     // 3. Templates Block (5-column table)
@@ -298,7 +412,11 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
         AssistantMsg::ToggleBlock(AutoBlock::Templates),
         AssistantMsg::ApplyTemplates,
         props.has_backup_template.then_some(AssistantMsg::RevertTemplates),
-        view_templates_table(p.with_alpha(props.acc_templates.clamp(0.0, 1.0)), scan),
+        view_templates_table(
+            p.with_alpha(props.acc_templates.clamp(0.0, 1.0)),
+            scan,
+            props.hide_matched_templates,
+        ),
     ));
 
     // 4. Auto Rules Block
@@ -331,7 +449,7 @@ fn collapsible_block<'a>(
     flash: Option<(bool, f32)>,
     reduced: bool,
     on_toggle: AssistantMsg,
-    on_apply: AssistantMsg,
+    _on_apply: AssistantMsg,
     on_revert: Option<AssistantMsg>,
     body: Element<'a, AssistantMsg>,
 ) -> Element<'a, AssistantMsg> {
@@ -369,13 +487,6 @@ fn collapsible_block<'a>(
                 .style(theme::subtle_btn(p)),
         );
     }
-
-    header = header.push(
-        button(text(sas::BTN_APPLY_BLOCK).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
-            .padding([6, 12])
-            .on_press(on_apply)
-            .style(theme::subtle_btn(p)),
-    );
 
     let mut card = column![header].spacing(10);
     if t > 0.02 {
@@ -417,7 +528,85 @@ fn collapsible_block<'a>(
         .into()
 }
 
-fn view_wikilinks_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a, AssistantMsg> {
+fn underline_input<'a>(
+    p: Palette,
+    input_id: String,
+    placeholder: &'a str,
+    value: &'a str,
+    on_input: impl Fn(String) -> AssistantMsg + 'a,
+) -> Element<'a, AssistantMsg> {
+    let line_col = if value.trim().is_empty() {
+        p.border_strong
+    } else {
+        p.border
+    };
+    column![
+        text_input(placeholder, value)
+            .id(iced::widget::Id::from(input_id))
+            .on_input(on_input)
+            .padding([5, 4])
+            .size(theme::TEXT_CONTROL)
+            .style(theme::underline_input_style(p)),
+        container(space::vertical().height(1))
+            .width(Fill)
+            .style(move |_| container::Style {
+                background: Some(line_col.into()),
+                ..Default::default()
+            }),
+    ]
+    .spacing(0)
+    .into()
+}
+
+fn group_header<'a>(
+    p: Palette,
+    title: &str,
+    count: usize,
+    is_manual: bool,
+    hidden: bool,
+    blk: AutoBlock,
+) -> Element<'a, AssistantMsg> {
+    let mut r = row![
+        text(format!("{title} ({count})"))
+            .font(theme::FONT_SEMIBOLD)
+            .size(theme::TEXT_META)
+            .color(if is_manual { p.warning } else { p.success }),
+        space::horizontal(),
+    ]
+    .align_y(Alignment::Center);
+
+    if !is_manual {
+        r = r.push(
+            button(
+                text(if hidden { "[Hiện]" } else { "[Ẩn]" })
+                    .size(theme::TEXT_META)
+                    .color(p.text_muted),
+            )
+            .padding([2, 6])
+            .on_press(AssistantMsg::ToggleHideMatched(blk))
+            .style(theme::ghost_btn(p, false)),
+        );
+    }
+    r.into()
+}
+
+fn line_badge<'a>(p: Palette, label: String, col: Color) -> Element<'a, AssistantMsg> {
+    container(
+        text(label)
+            .font(theme::FONT_MEDIUM)
+            .size(theme::TEXT_META)
+            .color(col),
+    )
+    .padding([2, 7])
+    .style(theme::pill_badge_style(p.bg_elevated, p.border, col))
+    .into()
+}
+
+fn view_wikilinks_content<'a>(
+    p: Palette,
+    scan: &'a AssistantScan,
+    hide_matched: bool,
+) -> Element<'a, AssistantMsg> {
     if scan.wikilinks.is_empty() {
         return text(sas::EMPTY_WIKILINKS)
             .size(theme::TEXT_CONTROL)
@@ -425,7 +614,6 @@ fn view_wikilinks_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a
             .into();
     }
 
-    // Split into manual-needed first, then matched DB
     let mut col = column![].spacing(6);
     for (group_title, is_manual) in [(sas::GROUP_MANUAL, true), (sas::GROUP_MATCHED, false)] {
         let items: Vec<(usize, &ether_core::assistant::WikilinkEntry)> = scan
@@ -433,18 +621,31 @@ fn view_wikilinks_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a
             .iter()
             .enumerate()
             .filter(|(_, w)| {
-                let needs = !w.matched_db && w.draft_vi.trim().is_empty();
+                let needs = !w.matched_db;
                 needs == is_manual
             })
             .collect();
         if items.is_empty() {
             continue;
         }
+        col = col.push(group_header(
+            p,
+            group_title,
+            items.len(),
+            is_manual,
+            hide_matched,
+            AutoBlock::Wikilinks,
+        ));
+        if !is_manual && hide_matched {
+            continue;
+        }
         col = col.push(
-            text(format!("{group_title} ({})", items.len()))
-                .font(theme::FONT_SEMIBOLD)
-                .size(theme::TEXT_META)
-                .color(if is_manual { p.warning } else { p.success }),
+            row![
+                text("Số lần").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
+                text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
+                text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
+            ]
+            .spacing(10),
         );
         for (idx, w) in items {
             let status_col = if w.applied {
@@ -456,26 +657,23 @@ fn view_wikilinks_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a
             };
             col = col.push(
                 row![
-                    container(text(format!("×{}", w.occurrences)).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(status_col))
-                        .padding([3, 8])
-                        .style(theme::pill_badge_style(p.bg_elevated, p.border, status_col)),
+                    container(line_badge(p, format!("×{}", w.occurrences), status_col))
+                        .width(Length::Fixed(48.0)),
                     text(&w.target)
                         .font(theme::FONT_MEDIUM)
                         .size(theme::TEXT_CONTROL)
                         .color(p.text_primary)
                         .width(FillPortion(4)),
-                    text_input(sas::PLACEHOLDER_WIKILINK_VI, &w.draft_vi)
-                        .on_input(move |v| AssistantMsg::WikilinkDraftChanged(idx, v))
-                        .width(FillPortion(5))
-                        .padding([7, 11])
-                        .size(theme::TEXT_CONTROL)
-                        .style(theme::input_style(p)),
-                    button(Icon::Search.view(15.0, p.text_secondary))
-                        .padding([7, 9])
-                        .on_press(AssistantMsg::LookupTerm(w.target.clone()))
-                        .style(theme::ghost_btn(p, false)),
+                    container(underline_input(
+                        p,
+                        format!("asst_wl_{idx}"),
+                        sas::PLACEHOLDER_WIKILINK_VI,
+                        &w.draft_vi,
+                        move |v| AssistantMsg::WikilinkDraftChanged(idx, v),
+                    ))
+                    .width(FillPortion(5)),
                 ]
-                .spacing(9)
+                .spacing(10)
                 .align_y(Alignment::Center),
             );
         }
@@ -483,7 +681,11 @@ fn view_wikilinks_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a
     col.into()
 }
 
-fn view_infobox_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a, AssistantMsg> {
+fn view_infobox_content<'a>(
+    p: Palette,
+    scan: &'a AssistantScan,
+    hide_matched: bool,
+) -> Element<'a, AssistantMsg> {
     if scan.infobox.is_empty() {
         return text(sas::EMPTY_INFOBOX)
             .size(theme::TEXT_CONTROL)
@@ -491,42 +693,77 @@ fn view_infobox_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a, 
             .into();
     }
     let mut col = column![].spacing(6);
-    for (idx, ib) in scan.infobox.iter().enumerate() {
+    for (group_title, is_manual) in [(sas::GROUP_MANUAL, true), (sas::GROUP_MATCHED, false)] {
+        let items: Vec<(usize, &ether_core::assistant::InfoboxEntry)> = scan
+            .infobox
+            .iter()
+            .enumerate()
+            .filter(|(_, ib)| {
+                let needs = !ib.matched_db;
+                needs == is_manual
+            })
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        col = col.push(group_header(
+            p,
+            group_title,
+            items.len(),
+            is_manual,
+            hide_matched,
+            AutoBlock::Infobox,
+        ));
+        if !is_manual && hide_matched {
+            continue;
+        }
         col = col.push(
             row![
-                text(format!("L{}", ib.line_number))
-                    .size(theme::TEXT_META)
-                    .color(p.text_muted)
-                    .width(Length::Fixed(42.0)),
-                text(&ib.key)
-                    .font(theme::FONT_MEDIUM)
-                    .size(theme::TEXT_CONTROL)
-                    .color(p.accent)
-                    .width(Length::Fixed(125.0)),
-                text(&ib.source_val)
-                    .size(theme::TEXT_CONTROL)
-                    .color(p.text_secondary)
-                    .width(FillPortion(4)),
-                text_input(sas::PLACEHOLDER_DRAFT_VI, &ib.draft_vi)
-                    .on_input(move |v| AssistantMsg::InfoboxDraftChanged(idx, v))
-                    .width(FillPortion(5))
-                    .padding([7, 11])
-                    .size(theme::TEXT_CONTROL)
-                    .style(theme::input_style(p)),
-                button(Icon::Search.view(15.0, p.text_secondary))
-                    .padding([7, 9])
-                    .on_press(AssistantMsg::LookupTerm(ib.source_val.clone()))
-                    .style(theme::ghost_btn(p, false)),
+                text(sas::COL_LINE).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
+                text("Biến").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
+                text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
+                text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
             ]
-            .spacing(9)
-            .align_y(Alignment::Center),
+            .spacing(10),
         );
+        for (idx, ib) in items {
+            let badge_col = if ib.applied { p.success } else { p.accent };
+            col = col.push(
+                row![
+                    container(line_badge(p, format!("#{}", ib.line_number), badge_col))
+                        .width(Length::Fixed(48.0)),
+                    text(&ib.key)
+                        .font(theme::FONT_MEDIUM)
+                        .size(theme::TEXT_CONTROL)
+                        .color(p.warning)
+                        .width(Length::Fixed(125.0)),
+                    text(&ib.source_val)
+                        .size(theme::TEXT_CONTROL)
+                        .color(p.text_primary)
+                        .width(FillPortion(4)),
+                    container(underline_input(
+                        p,
+                        format!("asst_ib_{idx}"),
+                        sas::PLACEHOLDER_DRAFT_VI,
+                        &ib.draft_vi,
+                        move |v| AssistantMsg::InfoboxDraftChanged(idx, v),
+                    ))
+                    .width(FillPortion(5)),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
     }
     col.into()
 }
 
-/// 5-column table for non-infobox Templates (`Dòng | Bản mẫu | Tham số | Gốc EN | Bản dịch VI`).
-fn view_templates_table<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a, AssistantMsg> {
+/// 4-column table for non-infobox Templates grouped by template name (`Dòng | Biến | Bản gốc | Bản dịch`).
+fn view_templates_table<'a>(
+    p: Palette,
+    scan: &'a AssistantScan,
+    hide_matched: bool,
+) -> Element<'a, AssistantMsg> {
     if scan.templates.is_empty() {
         return text(sas::EMPTY_TEMPLATES)
             .size(theme::TEXT_CONTROL)
@@ -534,53 +771,94 @@ fn view_templates_table<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a, 
             .into();
     }
 
-    let table_header = row![
-        text(sas::COL_LINE).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary).width(Length::Fixed(48.0)),
-        text(sas::COL_TEMPLATE).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary).width(FillPortion(2)),
-        text(sas::COL_PARAM).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary).width(FillPortion(2)),
-        text(sas::COL_SOURCE_EN).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary).width(FillPortion(4)),
-        text(sas::COL_TARGET_VI).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary).width(FillPortion(5)),
-    ]
-    .spacing(8);
-
-    let mut col = column![table_header].spacing(6);
-    for (idx, t) in scan.templates.iter().enumerate() {
-        col = col.push(
-            row![
-                text(format!("{}", t.line_number))
-                    .size(theme::TEXT_META)
-                    .color(p.text_muted)
-                    .width(Length::Fixed(48.0)),
-                text(&t.template_name)
-                    .size(theme::TEXT_META)
-                    .color(p.hsr)
-                    .width(FillPortion(2)),
-                text(&t.param_key)
-                    .size(theme::TEXT_META)
-                    .color(p.accent)
-                    .width(FillPortion(2)),
-                text(&t.source_val)
-                    .size(theme::TEXT_CONTROL)
-                    .color(p.text_secondary)
-                    .width(FillPortion(4)),
+    let mut col = column![].spacing(6);
+    for (group_title, is_manual) in [(sas::GROUP_MANUAL, true), (sas::GROUP_MATCHED, false)] {
+        let items: Vec<(usize, &ether_core::assistant::TemplateEntry)> = scan
+            .templates
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                let needs = !t.matched_db;
+                needs == is_manual
+            })
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        col = col.push(group_header(
+            p,
+            group_title,
+            items.len(),
+            is_manual,
+            hide_matched,
+            AutoBlock::Templates,
+        ));
+        if !is_manual && hide_matched {
+            continue;
+        }
+        let mut grouped: Vec<(&str, Vec<(usize, &ether_core::assistant::TemplateEntry)>)> = Vec::new();
+        for (idx, t) in items {
+            if let Some(pos) = grouped.iter().position(|(name, _)| *name == t.template_name.as_str()) {
+                grouped[pos].1.push((idx, t));
+            } else {
+                grouped.push((t.template_name.as_str(), vec![(idx, t)]));
+            }
+        }
+        for (tpl_name, tpl_items) in grouped {
+            col = col.push(
+                container(
+                    row![
+                        text(tpl_name)
+                            .font(theme::FONT_SEMIBOLD)
+                            .size(theme::TEXT_META)
+                            .color(p.hsr),
+                        text(format!("({})", tpl_items.len()))
+                            .size(theme::TEXT_META)
+                            .color(p.text_muted),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([4, 0]),
+            );
+            col = col.push(
                 row![
-                    text_input(sas::PLACEHOLDER_TEMPLATE_VI, &t.draft_vi)
-                        .on_input(move |v| AssistantMsg::TemplateDraftChanged(idx, v))
-                        .width(Fill)
-                        .padding([6, 10])
-                        .size(theme::TEXT_CONTROL)
-                        .style(theme::input_style(p)),
-                    button(Icon::Search.view(15.0, p.text_secondary))
-                        .padding([6, 8])
-                        .on_press(AssistantMsg::LookupTerm(t.source_val.clone()))
-                        .style(theme::ghost_btn(p, false)),
+                    text(sas::COL_LINE).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
+                    text("Biến").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
+                    text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
+                    text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
                 ]
-                .spacing(5)
-                .width(FillPortion(5)),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
+                .spacing(10),
+            );
+            for (idx, t) in tpl_items {
+                let badge_col = if t.applied { p.success } else { p.accent };
+                col = col.push(
+                    row![
+                        container(line_badge(p, format!("#{}", t.line_number), badge_col))
+                            .width(Length::Fixed(48.0)),
+                        text(&t.param_key)
+                            .font(theme::FONT_MEDIUM)
+                            .size(theme::TEXT_CONTROL)
+                            .color(p.accent)
+                            .width(Length::Fixed(125.0)),
+                        text(&t.source_val)
+                            .size(theme::TEXT_CONTROL)
+                            .color(p.text_primary)
+                            .width(FillPortion(4)),
+                        container(underline_input(
+                            p,
+                            format!("asst_tpl_{idx}"),
+                            sas::PLACEHOLDER_TEMPLATE_VI,
+                            &t.draft_vi,
+                            move |v| AssistantMsg::TemplateDraftChanged(idx, v),
+                        ))
+                        .width(FillPortion(5)),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                );
+            }
+        }
     }
     col.into()
 }
@@ -592,34 +870,49 @@ fn view_auto_rules_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'
             .color(p.text_secondary)
             .into();
     }
-    let mut col = column![].spacing(7);
+    let mut col = column![
+        row![
+            text(sas::COL_LINE).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
+            text("Loại").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
+            text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
+            text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
+        ]
+        .spacing(10),
+    ]
+    .spacing(6);
     for (idx, ar) in scan.auto_rules.iter().enumerate() {
         let bcol = parse_hex_color(&ar.badge_color, p.accent);
+        let badge_col = if ar.applied { p.success } else { p.accent };
         col = col.push(
-            column![
-                row![
-                    text(format!("L{}", ar.line_number)).size(theme::TEXT_META).color(p.text_muted),
-                    container(text(&ar.badge).font(theme::FONT_SEMIBOLD).size(theme::TEXT_META).color(bcol))
-                        .padding([3, 9])
-                        .style(theme::pill_badge_style(p.bg_elevated, bcol, bcol)),
-                    text(&ar.source_text)
-                        .size(theme::TEXT_CONTROL)
-                        .color(p.text_secondary)
-                        .width(Fill),
-                    button(Icon::Search.view(15.0, p.text_secondary))
-                        .padding([5, 8])
-                        .on_press(AssistantMsg::LookupTerm(ar.source_text.clone()))
-                        .style(theme::ghost_btn(p, false)),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-                text_input(sas::PLACEHOLDER_AUTO_VI, &ar.draft_vi)
-                    .on_input(move |v| AssistantMsg::AutoRuleDraftChanged(idx, v))
-                    .padding([8, 11])
+            row![
+                container(line_badge(p, format!("#{}", ar.line_number), badge_col))
+                    .width(Length::Fixed(48.0)),
+                container(
+                    container(
+                        text(&ar.badge)
+                            .font(theme::FONT_SEMIBOLD)
+                            .size(theme::TEXT_META)
+                            .color(bcol),
+                    )
+                    .padding([3, 9])
+                    .style(theme::pill_badge_style(p.bg_elevated, bcol, bcol)),
+                )
+                .width(Length::Fixed(125.0)),
+                text(&ar.source_text)
                     .size(theme::TEXT_CONTROL)
-                    .style(theme::input_style(p)),
+                    .color(p.text_primary)
+                    .width(FillPortion(4)),
+                container(underline_input(
+                    p,
+                    format!("asst_ar_{idx}"),
+                    sas::PLACEHOLDER_AUTO_VI,
+                    &ar.draft_vi,
+                    move |v| AssistantMsg::AutoRuleDraftChanged(idx, v),
+                ))
+                .width(FillPortion(5)),
             ]
-            .spacing(6),
+            .spacing(10)
+            .align_y(Alignment::Center),
         );
     }
     col.into()
@@ -862,10 +1155,6 @@ fn view_prose_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMs
                         item.source_text.chars().take(48).collect()
                     ))
                     .style(theme::ghost_btn(p, false)),
-                    button(Icon::Search.view(14.0, p.text_secondary))
-                        .padding([4, 7])
-                        .on_press(AssistantMsg::LookupTerm(item.source_text.clone()))
-                        .style(theme::ghost_btn(p, false)),
                 ]
                 .spacing(7)
                 .align_y(Alignment::Center),

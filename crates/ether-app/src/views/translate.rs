@@ -1,7 +1,7 @@
 use iced::mouse;
 use iced::widget::canvas::{Frame, Geometry, Text};
 use iced::widget::{
-    button, canvas, column, container, mouse_area, row, scrollable, space, stack, text,
+    button, canvas, column, container, mouse_area, opaque, row, scrollable, space, stack, text,
     text_editor, text_input,
 };
 use iced::{Alignment, Element, Fill, FillPortion, Length, Point, Rectangle, Renderer, Theme};
@@ -18,6 +18,8 @@ use crate::highlighter::{
 };
 use crate::icons::Icon;
 use crate::motion_box::{MotionBox, spinner};
+use crate::views::assistant::AssistantMsg;
+use crate::views::lookup::LookupMsg;
 use crate::theme::{self, Palette};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,8 +166,17 @@ impl EditorTab {
 pub enum TranslateMsg {
     // Tabs
     SelectTab(i32),
+    HoverTab(Option<i32>),
+    TabDragStart(i32),
     NewTab,
     CloseTab(i32),
+    Assistant(AssistantMsg),
+    Lookup(LookupMsg),
+    FocusEditor,
+    EditorCursorMoved(Point),
+    OpenContextMenu,
+    CloseContextMenu,
+    LookupSelectedInDb,
     // Sidebar controls
     ToggleSidebar,
     SidebarResizeStart,
@@ -234,11 +245,17 @@ pub struct TranslateViewProps<'a> {
     pub palette: Palette,
     pub app_theme: AppTheme,
     pub sidebar_open: bool,
+    pub focus_mode: bool,
+    #[allow(dead_code)]
     pub sidebar_width: f32,
     pub resizing_sidebar: bool,
     pub sidebar_divider_hovered: bool,
     pub tabs: &'a [EditorTab],
     pub active_tab_id: i32,
+    pub hovered_tab_id: Option<i32>,
+    pub dragging_tab_dx: Option<(i32, f32)>,
+    pub tab_open_anim: Option<(i32, f32)>,
+    pub tab_close_anim: Option<(usize, &'a str, f32)>,
     pub syntax_mode: SyntaxMode,
     pub word_wrap: bool,
     pub editor_font_size: f32,
@@ -247,12 +264,14 @@ pub struct TranslateViewProps<'a> {
     pub preview_mode: PreviewMode,
     #[allow(dead_code)]
     pub assistant_active: bool,
+    pub assistant_scanning: bool,
     #[allow(dead_code)]
     pub lookup_drawer_open: bool,
     pub preview_loading: bool,
     pub preview_error: Option<&'a str>,
     pub webview_unavailable: Option<&'a str>,
     pub fetching_en: bool,
+    pub available_games: [bool; 3],
     pub recent_changes: &'a [WikiRecentChangeItem],
     pub recent_changes_loading: bool,
     pub queue: &'a [String],
@@ -269,6 +288,10 @@ pub struct TranslateViewProps<'a> {
     pub sidebar_t: f32,
     pub find_bar_t: f32,
     pub editor_tab_fade: f32,
+    pub assistant_mask: Option<Element<'a, TranslateMsg>>,
+    pub assistant_mask_t: f32,
+    pub lookup_drawer: Option<Element<'a, TranslateMsg>>,
+    pub lookup_drawer_t: f32,
     pub reduced: bool,
     pub spinner_angle: f32,
     pub pulse_alpha: f32,
@@ -279,7 +302,11 @@ pub fn find_input_id() -> iced::widget::Id {
     iced::widget::Id::new("translate_find_input")
 }
 
-pub fn view_translate<'a>(props: TranslateViewProps<'a>) -> Element<'a, TranslateMsg> {
+pub fn editor_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("translate_wikitext_editor")
+}
+
+pub fn view_translate<'a>(mut props: TranslateViewProps<'a>) -> Element<'a, TranslateMsg> {
     let p = props.palette;
     let active_tab = props
         .tabs
@@ -287,9 +314,37 @@ pub fn view_translate<'a>(props: TranslateViewProps<'a>) -> Element<'a, Translat
         .find(|t| t.id == props.active_tab_id)
         .or_else(|| props.tabs.first());
 
-    let top_tabs = view_tab_strip(p, props.tabs, props.active_tab_id);
+    let top_tabs = view_tab_strip(
+        p,
+        props.tabs,
+        props.active_tab_id,
+        props.hovered_tab_id,
+        props.dragging_tab_dx,
+        props.tab_open_anim,
+        props.tab_close_anim,
+    );
 
-    let mut center_col = column![top_tabs];
+    let mut center_col = if props.focus_mode || !props.sidebar_open {
+        column![top_tabs]
+    } else {
+        let action_bar = view_action_bar(ActionBarProps {
+            palette: p,
+            can_undo: active_tab.is_some_and(|t| !t.undo_stack.is_empty()),
+            can_redo: active_tab.is_some_and(|t| !t.redo_stack.is_empty()),
+            lookup_drawer_open: props.lookup_drawer_open,
+            assistant_active: props.assistant_active,
+            find_open: props.find_open,
+            preview_mode: props.preview_mode,
+            preview_loading: props.preview_loading,
+        });
+        column![
+            action_bar,
+            container(space::vertical().height(1))
+                .width(Fill)
+                .style(theme::divider_style(p)),
+            top_tabs,
+        ]
+    };
 
     let find_t = props.find_bar_t.clamp(0.0, 1.0);
     if props.find_open || find_t > 0.01 {
@@ -368,13 +423,112 @@ pub fn view_translate<'a>(props: TranslateViewProps<'a>) -> Element<'a, Translat
         }
     };
 
-    center_col = center_col.push(container(workspace).width(Fill).height(Fill));
+    let workspace_layer: Element<'a, TranslateMsg> = if let Some(mask) = props.assistant_mask.take() {
+        let t = props.assistant_mask_t.clamp(0.0, 1.0);
+        let animated_mask: Element<'a, TranslateMsg> = if props.reduced || t >= 0.995 {
+            mask
+        } else {
+            MotionBox::new(mask)
+                .offset(0.0, (1.0 - t) * 14.0)
+                .into()
+        };
+        stack![
+            container(workspace).width(Fill).height(Fill),
+            opaque(animated_mask),
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else if props.assistant_scanning {
+        let freeze = opaque(
+            container(
+                container(
+                    row![
+                        spinner(16.0, p.accent, props.spinner_angle, props.reduced, 0.0),
+                        text("Đang đếm số lượng & phân tích bài...")
+                            .font(theme::FONT_MEDIUM)
+                            .size(theme::TEXT_CONTROL)
+                            .color(p.text_primary),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .padding([10, 18])
+                .style(theme::modal_style(p)),
+            )
+            .width(Fill)
+            .height(Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(theme::backdrop_style(p)),
+        );
+        stack![
+            container(workspace).width(Fill).height(Fill),
+            freeze,
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else {
+        container(workspace).width(Fill).height(Fill).into()
+    };
 
-    let sb_t = props.sidebar_t.clamp(0.0, 1.0);
-    let sb_w = props.sidebar_width.clamp(240.0, 460.0);
     let is_long_article = active_tab
         .map(|t| t.content.text().len() > 25_000)
         .unwrap_or(false);
+
+    let center_body: Element<'a, TranslateMsg> = if let Some(raw_drawer) = props.lookup_drawer.take() {
+        let drawer_t = props.lookup_drawer_t.clamp(0.0, 1.0);
+        let p_drawer = p.with_alpha(drawer_t);
+        let drawer_animating = !props.reduced && drawer_t > 0.01 && drawer_t < 0.995;
+        if drawer_animating && is_long_article {
+            let overlay_drawer: Element<'a, TranslateMsg> = MotionBox::new(raw_drawer)
+                .offset((1.0 - drawer_t) * 420.0, 0.0)
+                .clip(true)
+                .into();
+            let overlay = container(
+                row![
+                    space::horizontal(),
+                    container(space::vertical().height(Fill))
+                        .width(Length::Fixed(1.0))
+                        .style(theme::divider_style(p_drawer)),
+                    overlay_drawer,
+                ]
+                .height(Fill),
+            )
+            .width(Fill)
+            .height(Fill);
+            stack![container(workspace_layer).width(Fill).height(Fill), overlay]
+                .width(Fill)
+                .height(Fill)
+                .into()
+        } else {
+            let drawer_el: Element<'a, TranslateMsg> = if props.reduced || drawer_t >= 0.995 {
+                raw_drawer
+            } else {
+                MotionBox::new(raw_drawer)
+                    .push_width(420.0 * drawer_t, 420.0)
+                    .offset((1.0 - drawer_t) * 16.0, 0.0)
+                    .into()
+            };
+            row![
+                container(workspace_layer).width(Fill).height(Fill),
+                container(space::vertical().height(Fill))
+                    .width(Length::Fixed(1.0))
+                    .style(theme::divider_style(p_drawer)),
+                drawer_el,
+            ]
+            .height(Fill)
+            .into()
+        }
+    } else {
+        workspace_layer
+    };
+
+    center_col = center_col.push(center_body);
+
+    let sb_t = props.sidebar_t.clamp(0.0, 1.0);
+    let sb_w = 281.0_f32;
     let sb_animating = !props.reduced && sb_t > 0.01 && sb_t < 0.995;
 
     let build_splitter = |p_div: Palette, interactive: bool| -> Element<'a, TranslateMsg> {
@@ -435,7 +589,7 @@ pub fn view_translate<'a>(props: TranslateViewProps<'a>) -> Element<'a, Translat
                     .into()
             };
             body_row = body_row.push(sb_el);
-            body_row = body_row.push(build_splitter(p_sb, props.sidebar_open && sb_t >= 0.99));
+            body_row = body_row.push(build_splitter(p_sb, false));
         }
         body_row = body_row.push(container(center_col).width(Fill).height(Fill));
         body_row.into()
@@ -456,11 +610,21 @@ fn view_sidebar<'a>(
     let title_en = active_tab.map(|t| t.title_en.as_str()).unwrap_or("");
     let title_vi = active_tab.map(|t| t.title_vi.as_str()).unwrap_or("");
 
-    let (game_full, prev_game, next_game) = match game.to_ascii_lowercase().as_str() {
-        "genshin" | "gi" => (sc::GAME_GENSHIN_FULL, "zzz", "hsr"),
-        "zzz" => (sc::GAME_ZZZ_FULL, "hsr", "genshin"),
-        _ => (sc::GAME_HSR_FULL, "genshin", "zzz"),
+    let (game_full, cur_idx) = match game.to_ascii_lowercase().as_str() {
+        "genshin" | "gi" => (sc::GAME_GENSHIN_FULL, 0usize),
+        "zzz" => (sc::GAME_ZZZ_FULL, 2usize),
+        _ => (sc::GAME_HSR_FULL, 1usize),
     };
+    const GAME_IDS: [&str; 3] = ["genshin", "hsr", "zzz"];
+    let find_avail = |step: usize| -> Option<&'static str> {
+        [1usize, 2]
+            .into_iter()
+            .map(|k| (cur_idx + k * step) % 3)
+            .find(|&idx| props.available_games[idx])
+            .map(|idx| GAME_IDS[idx])
+    };
+    let prev_avail = find_avail(2);
+    let next_avail = find_avail(1);
     let game_accent = p.game_color(game);
 
     let game_section = column![
@@ -470,27 +634,36 @@ fn view_sidebar<'a>(
             .color(p.text_secondary),
         container(
             row![
-                button(Icon::ChevronLeft.view(15.0, p.text_secondary))
-                    .padding([7, 9])
-                    .on_press(TranslateMsg::SelectGame(prev_game.to_string()))
-                    .style(theme::ghost_btn(p, false)),
-                row![
-                    container(space::horizontal())
-                        .width(Length::Fixed(9.0))
-                        .height(Length::Fixed(9.0))
-                        .style(theme::pill_badge_style(game_accent, game_accent, game_accent)),
-                    text(game_full)
-                        .font(theme::FONT_SEMIBOLD)
-                        .size(theme::TEXT_BODY)
-                        .color(p.text_primary),
-                ]
-                .spacing(8)
+                button(Icon::ChevronLeft.view(
+                    15.0,
+                    if prev_avail.is_some() { p.text_secondary } else { p.text_muted },
+                ))
+                .padding([7, 9])
+                .on_press_maybe(prev_avail.map(|g| TranslateMsg::SelectGame(g.to_string())))
+                .style(theme::ghost_btn(p, false)),
+                container(
+                    row![
+                        container(space::horizontal())
+                            .width(Length::Fixed(9.0))
+                            .height(Length::Fixed(9.0))
+                            .style(theme::pill_badge_style(game_accent, game_accent, game_accent)),
+                        text(game_full)
+                            .font(theme::FONT_SEMIBOLD)
+                            .size(theme::TEXT_BODY)
+                            .color(p.text_primary),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
                 .width(Fill)
-                .align_y(Alignment::Center),
-                button(Icon::ChevronRight.view(15.0, p.text_secondary))
-                    .padding([7, 9])
-                    .on_press(TranslateMsg::SelectGame(next_game.to_string()))
-                    .style(theme::ghost_btn(p, false)),
+                .align_x(Alignment::Center),
+                button(Icon::ChevronRight.view(
+                    15.0,
+                    if next_avail.is_some() { p.text_secondary } else { p.text_muted },
+                ))
+                .padding([7, 9])
+                .on_press_maybe(next_avail.map(|g| TranslateMsg::SelectGame(g.to_string())))
+                .style(theme::ghost_btn(p, false)),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
@@ -712,6 +885,7 @@ fn view_sidebar<'a>(
         scrollable(rc_list)
             .width(Fill)
             .height(Fill)
+            .direction(theme::thin_v_scroll())
             .style(theme::thin_scrollable(p)),
     ]
     .spacing(4);
@@ -727,91 +901,248 @@ fn view_tab_strip<'a>(
     p: Palette,
     tabs: &'a [EditorTab],
     active_tab_id: i32,
+    hovered_tab_id: Option<i32>,
+    dragging_tab_dx: Option<(i32, f32)>,
+    tab_open_anim: Option<(i32, f32)>,
+    tab_close_anim: Option<(usize, &'a str, f32)>,
 ) -> Element<'a, TranslateMsg> {
-    let mut tabs_row = row![].spacing(2).align_y(Alignment::Center);
+    let mut tabs_row = row![].spacing(0).align_y(Alignment::Center);
 
-    for tab in tabs {
+    let push_closing_ghost =
+        |mut r: iced::widget::Row<'a, TranslateMsg>, title: &str, t: f32| {
+            let t_clamped = t.clamp(0.0, 1.0);
+            if t_clamped <= 0.01 {
+                return r;
+            }
+            let p_fade = p.with_alpha(t_clamped);
+            let ghost_body = container(
+                row![
+                    Icon::File.view(13.5, p_fade.text_muted),
+                    container(
+                        text(title.to_string())
+                            .font(theme::FONT_MEDIUM)
+                            .size(theme::TEXT_CONTROL)
+                            .color(p_fade.text_secondary)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .max_width(90)
+                    .clip(true),
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fixed(130.0))
+            .height(Length::Fixed(35.0))
+            .padding([0, 12])
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(p_fade.bg_chrome.into()),
+                ..Default::default()
+            });
+            r = r.push(
+                MotionBox::new(ghost_body)
+                    .push_width(t_clamped * 130.0, 130.0)
+                    .scale(0.88 + 0.12 * t_clamped),
+            );
+            r = r.push(
+                container(space::vertical().height(Length::Fixed(35.0)))
+                    .width(Length::Fixed(1.0))
+                    .style(theme::divider_style(p_fade)),
+            );
+            r
+        };
+
+    for (idx, tab) in tabs.iter().enumerate() {
+        if let Some((close_idx, close_title, close_t)) = tab_close_anim {
+            if close_idx == idx {
+                tabs_row = push_closing_ghost(tabs_row, close_title, close_t);
+            }
+        }
         let is_active = tab.id == active_tab_id;
+        let is_hovered = hovered_tab_id == Some(tab.id);
+        let drag_dx = dragging_tab_dx.and_then(|(id, dx)| (id == tab.id).then_some(dx));
+        let is_dragging = drag_dx.is_some();
         let label = if tab.dirty {
-            format!("{} •", tab.title)
+            format!("{} *", tab.title)
         } else {
             tab.title.clone()
         };
-        let game_dot_col = p.game_color(&tab.game);
-        let _top_bar_col = if is_active {
-            game_dot_col
+        let top_bar_col = if is_active || is_dragging {
+            p.accent
         } else {
             iced::Color::TRANSPARENT
         };
 
+        let close_btn_style = move |_t: &Theme, status: button::Status| button::Style {
+            background: match status {
+                button::Status::Hovered => Some(p.bg_hover.into()),
+                _ => None,
+            },
+            text_color: if matches!(status, button::Status::Hovered) || is_active {
+                p.text_primary
+            } else {
+                p.text_muted
+            },
+            border: iced::Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
         let tab_body = row![
-            button(
+            container(
                 row![
-                    container(space::horizontal())
-                        .width(Length::Fixed(7.0))
-                        .height(Length::Fixed(7.0))
-                        .style(theme::pill_badge_style(game_dot_col, game_dot_col, game_dot_col)),
+                    Icon::File.view(13.5, if is_active { p.accent } else { p.text_muted }),
                     container(
                         text(label)
-                            .font(if is_active { theme::FONT_SEMIBOLD } else { theme::FONT_MEDIUM })
-                            .size(theme::TEXT_BODY)
+                            .font(theme::FONT_MEDIUM)
+                            .size(theme::TEXT_CONTROL)
                             .color(if is_active { p.text_primary } else { p.text_secondary })
                             .wrapping(text::Wrapping::None),
                     )
                     .max_width(180)
                     .clip(true),
                 ]
-                .spacing(8)
+                .spacing(7)
                 .align_y(Alignment::Center),
             )
+            .height(Length::Fixed(35.0))
             .padding(iced::Padding {
-                top: 8.0,
+                top: 0.0,
                 right: 6.0,
-                bottom: 8.0,
-                left: 13.0,
+                bottom: 0.0,
+                left: 12.0,
             })
-            .on_press(TranslateMsg::SelectTab(tab.id))
-            .style(theme::ghost_btn(p, false)),
-            button(Icon::Close.view(
-                14.0,
-                if is_active { p.text_secondary } else { p.text_muted },
-            ))
-            .padding([7, 8])
-            .on_press(TranslateMsg::CloseTab(tab.id))
-            .style(theme::ghost_btn(p, false)),
+            .align_y(Alignment::Center),
+            container(
+                button(
+                    container(Icon::Close.view(
+                        12.0,
+                        if is_active { p.text_secondary } else { p.text_muted },
+                    ))
+                    .width(Length::Fixed(20.0))
+                    .height(Length::Fixed(20.0))
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fixed(20.0))
+                .height(Length::Fixed(20.0))
+                .padding(0)
+                .on_press(TranslateMsg::CloseTab(tab.id))
+                .style(close_btn_style),
+            )
+            .height(Length::Fixed(35.0))
+            .padding(iced::Padding {
+                top: 0.0,
+                right: 6.0,
+                bottom: 0.0,
+                left: 0.0,
+            })
+            .align_y(Alignment::Center),
         ]
         .spacing(0)
         .align_y(Alignment::Center);
 
-        let tab_card = container(tab_body).style(move |_| container::Style {
-            background: Some(
-                if is_active {
-                    p.bg_surface
-                } else {
-                    p.bg_chrome
-                }
-                .into(),
-            ),
-            border: iced::Border {
-                color: if is_active { game_dot_col } else { p.border },
-                width: if is_active { 1.2 } else { 0.0 },
-                radius: iced::border::Radius {
-                    top_left: 7.0,
-                    top_right: 7.0,
-                    bottom_left: 0.0,
-                    bottom_right: 0.0,
-                },
-            },
-            ..Default::default()
-        });
+        let base_tab = container(tab_body)
+            .height(Length::Fixed(35.0))
+            .style(move |_| container::Style {
+                background: Some(
+                    if is_dragging {
+                        p.bg_elevated
+                    } else if is_active {
+                        p.bg_surface
+                    } else if is_hovered {
+                        p.bg_hover
+                    } else {
+                        p.bg_chrome
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            });
 
-        tabs_row = tabs_row.push(tab_card);
+        let top_line = container(space::horizontal())
+            .width(Fill)
+            .height(Length::Fixed(2.0))
+            .style(move |_| container::Style {
+                background: Some(top_bar_col.into()),
+                ..Default::default()
+            });
+
+        let cursor_icon = if dragging_tab_dx.is_some() {
+            mouse::Interaction::Grabbing
+        } else {
+            mouse::Interaction::Pointer
+        };
+
+        let tab_card: Element<'a, TranslateMsg> = mouse_area(iced::widget::stack![base_tab, top_line])
+            .interaction(cursor_icon)
+            .on_press(TranslateMsg::TabDragStart(tab.id))
+            .on_enter(TranslateMsg::HoverTab(Some(tab.id)))
+            .on_exit(TranslateMsg::HoverTab(None))
+            .into();
+
+        let tab_card: Element<'a, TranslateMsg> = if let Some(dx) = drag_dx {
+            MotionBox::new(tab_card).offset(dx, -1.0).into()
+        } else {
+            tab_card
+        };
+
+        let tab_el: Element<'a, TranslateMsg> =
+            if let Some((open_id, open_t)) = tab_open_anim {
+                if open_id == tab.id && open_t < 0.998 {
+                    let t = open_t.clamp(0.0, 1.0);
+                    MotionBox::new(tab_card)
+                        .scale(0.88 + 0.12 * t)
+                        .offset(0.0, (1.0 - t) * 8.0)
+                        .into()
+                } else {
+                    tab_card
+                }
+            } else {
+                tab_card
+            };
+
+        tabs_row = tabs_row.push(tab_el);
+        tabs_row = tabs_row.push(
+            container(space::vertical().height(Length::Fixed(35.0)))
+                .width(Length::Fixed(1.0))
+                .style(theme::divider_style(p)),
+        );
     }
 
-    let add_btn = button(Icon::Plus.view(15.5, p.text_primary))
-        .padding([8, 12])
-        .on_press(TranslateMsg::NewTab)
-        .style(theme::subtle_btn(p));
+    if let Some((close_idx, close_title, close_t)) = tab_close_anim {
+        if close_idx >= tabs.len() {
+            tabs_row = push_closing_ghost(tabs_row, close_title, close_t);
+        }
+    }
+
+    let add_btn = button(
+        container(
+            text("+")
+                .font(theme::FONT_MEDIUM)
+                .size(16.0)
+                .color(p.text_secondary),
+        )
+        .width(Length::Fixed(35.0))
+        .height(Length::Fixed(35.0))
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(35.0))
+    .height(Length::Fixed(35.0))
+    .padding(0)
+    .on_press(TranslateMsg::NewTab)
+    .style(move |_t: &Theme, status: button::Status| button::Style {
+        background: match status {
+            button::Status::Hovered => Some(p.bg_hover.into()),
+            _ => None,
+        },
+        text_color: p.text_primary,
+        border: iced::Border::default(),
+        ..Default::default()
+    });
     tabs_row = tabs_row.push(add_btn);
 
     container(
@@ -823,12 +1154,8 @@ fn view_tab_strip<'a>(
             .style(theme::thin_scrollable(p)),
     )
     .width(Fill)
-    .padding(iced::Padding {
-        top: 4.0,
-        right: 10.0,
-        bottom: 0.0,
-        left: 10.0,
-    })
+    .height(Length::Fixed(35.0))
+    .padding(0)
     .style(theme::chrome_bar_style(p))
     .into()
 }
@@ -838,7 +1165,6 @@ pub struct ActionBarProps {
     pub palette: Palette,
     pub can_undo: bool,
     pub can_redo: bool,
-    pub sidebar_open: bool,
     pub lookup_drawer_open: bool,
     pub assistant_active: bool,
     pub find_open: bool,
@@ -944,8 +1270,8 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
             big_btn(
                 Icon::Search,
                 st::BTN_LOOKUP,
-                props.lookup_drawer_open,
-                TranslateMsg::ToggleLookupDrawer,
+                false,
+                TranslateMsg::LookupSelectedInDb,
             ),
             column![
                 small_btn(
@@ -1012,12 +1338,22 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
 
     // Group 3: HỖ TRỢ
     let g_assist = column![
-        big_btn(
-            Icon::Sparkles,
-            st::MODE_ASSISTANT,
-            props.assistant_active,
-            TranslateMsg::ToggleAssistantMode,
-        ),
+        row![
+            big_btn(
+                Icon::Sparkles,
+                st::MODE_ASSISTANT,
+                props.assistant_active,
+                TranslateMsg::ToggleAssistantMode,
+            ),
+            big_btn(
+                Icon::Book,
+                "Thanh bên",
+                props.lookup_drawer_open,
+                TranslateMsg::ToggleLookupDrawer,
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
         text(st::RIBBON_GROUP_ASSIST)
             .font(theme::FONT_SEMIBOLD)
             .size(11.5)
@@ -1026,35 +1362,6 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
     ]
     .spacing(4)
     .align_x(Alignment::Center);
-
-    let mut utility_right = row![
-        button(Icon::Save.view(17.0, p.text_secondary))
-            .padding([8, 10])
-            .on_press(TranslateMsg::SaveActiveTab)
-            .style(theme::ghost_btn(p, false)),
-        button(Icon::Sidebar.view(17.0, if props.sidebar_open { p.accent } else { p.text_secondary }))
-            .padding([8, 10])
-            .on_press(TranslateMsg::ToggleSidebar)
-            .style(theme::ghost_btn(p, props.sidebar_open)),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-
-    if props.preview_mode != PreviewMode::EditorOnly {
-        utility_right = utility_right
-            .push(
-                button(Icon::Refresh.view(17.0, if props.preview_loading { p.accent } else { p.text_secondary }))
-                    .padding([8, 10])
-                    .on_press_maybe((!props.preview_loading).then_some(TranslateMsg::RefreshPreview))
-                    .style(theme::ghost_btn(p, false)),
-            )
-            .push(
-                button(Icon::ExternalLink.view(17.0, p.text_secondary))
-                    .padding([8, 10])
-                    .on_press(TranslateMsg::OpenPreviewInBrowser)
-                    .style(theme::ghost_btn(p, false)),
-            );
-    }
 
     let ribbon_div = || {
         container(space::vertical().height(54))
@@ -1079,12 +1386,30 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
         ))
         .style(theme::thin_scrollable(p));
 
-    let bar = row![groups_scroll, utility_right]
+    let mut bar = row![groups_scroll]
         .spacing(12)
         .align_y(Alignment::Center);
 
+    if props.preview_mode != PreviewMode::EditorOnly {
+        let utility_right = row![
+            button(Icon::Refresh.view(17.0, if props.preview_loading { p.accent } else { p.text_secondary }))
+                .padding([8, 10])
+                .on_press_maybe((!props.preview_loading).then_some(TranslateMsg::RefreshPreview))
+                .style(theme::ghost_btn(p, false)),
+            button(Icon::ExternalLink.view(17.0, p.text_secondary))
+                .padding([8, 10])
+                .on_press(TranslateMsg::OpenPreviewInBrowser)
+                .style(theme::ghost_btn(p, false)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        bar = bar.push(utility_right);
+    }
+
     container(bar)
         .width(Fill)
+        .height(Length::Fixed(120.0))
+        .align_y(Alignment::Center)
         .padding([8, 16])
         .style(theme::chrome_bar_style(p))
         .into()
@@ -1178,8 +1503,31 @@ fn view_editor_surface<'a>(
 
     let ed_font = theme::editor_font(props.editor_font_family);
     let mut editor = text_editor(&tab.content)
+        .id(editor_input_id())
         .placeholder(st::EDITOR_PLACEHOLDER)
         .on_action(TranslateMsg::EditorAction)
+        .key_binding(|key_press| {
+            use iced::keyboard::key::Named;
+            use iced::widget::text_editor::{Binding, Motion};
+            if key_press.modifiers.control() && !key_press.modifiers.alt() {
+                match key_press.key.as_ref() {
+                    iced::keyboard::Key::Named(Named::Backspace) => {
+                        return Some(Binding::Sequence(vec![
+                            Binding::Select(Motion::WordLeft),
+                            Binding::Backspace,
+                        ]));
+                    }
+                    iced::keyboard::Key::Named(Named::Delete) => {
+                        return Some(Binding::Sequence(vec![
+                            Binding::Select(Motion::WordRight),
+                            Binding::Delete,
+                        ]));
+                    }
+                    _ => {}
+                }
+            }
+            Binding::from_key_press(key_press)
+        })
         .font(ed_font)
         .size(props.editor_font_size)
         .line_height(props.editor_line_height)
@@ -1187,7 +1535,7 @@ fn view_editor_surface<'a>(
         .highlight_with::<WikitextHighlighter>(hl_settings, format_wikitext_span)
         .style(theme::text_editor_style(p))
         .height(Length::Shrink)
-        .min_height(1200.0);
+        .min_height(400.0);
 
     if !props.word_wrap {
         editor = editor.wrapping(iced::widget::text::Wrapping::None);
@@ -1214,10 +1562,32 @@ fn view_editor_surface<'a>(
     .padding([14, 10])
     .width(Length::Fixed(gutter_w));
 
-    let locked = row![
-        gutter,
-        space::horizontal().width(Length::Fixed(1.0)),
-        editor,
+    let cursor_line = tab.content.cursor().position.line;
+    let line_px = (props.editor_font_size * props.editor_line_height).max(16.0);
+    let highlight_top = 14.0 + (cursor_line as f32) * line_px;
+    let line_hl_col = iced::Color {
+        a: 0.55,
+        ..p.bg_hover
+    };
+    let active_line_layer = column![
+        space::vertical().height(Length::Fixed(highlight_top)),
+        container(space::horizontal())
+            .width(Fill)
+            .height(Length::Fixed(line_px))
+            .style(move |_| container::Style {
+                background: Some(line_hl_col.into()),
+                ..Default::default()
+            }),
+    ]
+    .width(Fill);
+
+    let locked = stack![
+        active_line_layer,
+        row![
+            gutter,
+            space::horizontal().width(Length::Fixed(1.0)),
+            editor,
+        ],
     ];
 
     // Full-height backdrop guarantees the gutter band and 1px divider always span 100% height down to the Status Bar.
@@ -1243,12 +1613,21 @@ fn view_editor_surface<'a>(
     .width(Fill)
     .height(Fill);
 
+    let backdrop_hit = mouse_area(full_height_backdrop)
+        .interaction(mouse::Interaction::Text)
+        .on_press(TranslateMsg::FocusEditor);
+
     let scroll_layer = scrollable(locked)
         .width(Fill)
         .height(Fill)
+        .direction(theme::thin_v_scroll())
         .style(theme::thin_scrollable(p));
 
-    container(stack![full_height_backdrop, scroll_layer])
+    let editor_box = mouse_area(stack![backdrop_hit, scroll_layer])
+        .on_move(TranslateMsg::EditorCursorMoved)
+        .on_right_press(TranslateMsg::OpenContextMenu);
+
+    container(editor_box)
         .width(Fill)
         .height(Fill)
         .style(move |_| container::Style {
@@ -1415,7 +1794,8 @@ fn view_status_bar<'a>(
     } else if props.last_saved_time.is_empty() {
         st::STATUS_SAVED_SHORT.to_string()
     } else {
-        strings::fmt(st::STATUS_SAVED_SHORT_AT, &[("time", props.last_saved_time)])
+        let rel = format_relative_saved_time(props.last_saved_time);
+        format!("Đã lưu ({rel})")
     };
 
     let (preview_label, next_preview_mode) = match props.preview_mode {
@@ -1638,6 +2018,7 @@ pub fn view_queue_modal<'a>(
             container(space::vertical().height(1)).width(Fill).style(theme::divider_style(p)),
             scrollable(list_col)
                 .height(Length::Fixed(210.0))
+                .direction(theme::thin_v_scroll())
                 .style(theme::thin_scrollable(p)),
         ]
         .spacing(12),
@@ -2007,4 +2388,23 @@ pub fn replace_all_occurrences(
     }
     out.push_str(&text[last..]);
     (out, count)
+}
+
+fn format_relative_saved_time(raw: &str) -> String {
+    let Ok(saved) = chrono::NaiveTime::parse_from_str(raw.trim(), "%H:%M:%S") else {
+        return raw.to_string();
+    };
+    let now = chrono::Local::now().time();
+    let diff = if now >= saved {
+        now.signed_duration_since(saved).num_seconds()
+    } else {
+        86_400 - saved.signed_duration_since(now).num_seconds()
+    };
+    if diff < 60 {
+        "vừa xong".to_string()
+    } else if diff < 3600 {
+        format!("{} phút trước", diff / 60)
+    } else {
+        format!("{} giờ trước", diff / 3600)
+    }
 }

@@ -23,8 +23,8 @@ use iced::widget::{
     space, stack, text, text_editor,
 };
 use iced::{
-    Alignment, Element, Fill, FillPortion, Length, Radians, Rectangle, Size, Subscription, Task,
-    window,
+    Alignment, Element, Fill, FillPortion, Length, Point, Radians, Rectangle, Size, Subscription,
+    Task, window,
 };
 
 use ether_core::assistant::{
@@ -43,6 +43,7 @@ use ether_core::fandom_api::{
 use ether_core::glossary::GlossaryService;
 use ether_core::guides::{ALL_GUIDES, find_guide};
 use ether_core::history::{HistoryService, RecentFileRecord};
+use ether_core::logger::Logger;
 use ether_core::logic::{
     extract_title_from_url_or_input, extract_vietnamese_title_from_wikitext,
     parse_queue_input_titles,
@@ -68,7 +69,9 @@ use ether_core::wikitext::SyntaxMode;
 use crate::anim::{ModalAnim, MotionState, Spring, SpringConfig};
 use crate::icons::Icon;
 use crate::motion_box::{MotionBox, sliding_pill_bar, spinner};
-use crate::palette::{CommandId, filter_commands, palette_input_id, view_palette};
+use crate::palette::{
+    CommandId, PaletteCategory, filter_commands, palette_input_id, view_palette,
+};
 use crate::preview::{
     WebViewSyncRequest, WebViewSyncResult, build_fandom_preview_html, destroy_child_webview,
     detect_webview2_version, hash_preview_sig, launch_installer, open_html_in_browser_fallback,
@@ -88,9 +91,9 @@ use crate::views::settings::{
     SettingsMsg, SettingsTab, parse_motion_label, parse_ui_scale_label, view_settings_modal,
 };
 use crate::views::translate::{
-    ActionBarProps, EditorTab, PreviewMode, TranslateMsg, TranslateViewProps, WrapKind,
-    find_input_id, replace_all_occurrences, replace_first_occurrence, view_action_bar,
-    view_publish_modal, view_queue_modal, view_translate,
+    EditorTab, PreviewMode, TranslateMsg, TranslateViewProps, WrapKind, editor_input_id,
+    find_input_id, replace_all_occurrences, replace_first_occurrence, view_publish_modal,
+    view_queue_modal, view_translate,
 };
 
 const APP_LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo.png");
@@ -131,18 +134,8 @@ fn initial_window_size() -> Size {
     Size::new(w, h)
 }
 
-fn compute_screen_scale(w: f32, h: f32) -> f32 {
-    if w >= 3200.0 && h >= 1700.0 {
-        1.35
-    } else if w >= 2200.0 && h >= 1200.0 {
-        1.20
-    } else if w < 1000.0 || h < 650.0 {
-        0.95
-    } else if w < 1150.0 || h < 720.0 {
-        1.00
-    } else {
-        1.05
-    }
+fn compute_screen_scale(_w: f32, _h: f32) -> f32 {
+    1.0
 }
 
 pub fn main() -> iced::Result {
@@ -171,6 +164,7 @@ pub fn main() -> iced::Result {
         })
         .theme(|app: &EtherApp| theme::iced_theme(app.app_theme))
         .scale_factor(|app: &EtherApp| app.ui_scale)
+        .antialiasing(true)
         .subscription(EtherApp::subscription)
         .window(window::Settings {
             size: win_size,
@@ -269,6 +263,7 @@ impl Default for OnboardingState {
 enum AssistantViewMode {
     Off,
     Full,
+    #[allow(dead_code)]
     Split,
 }
 
@@ -297,6 +292,7 @@ struct DeleteGameState {
 enum Message {
     // Window controls
     DragWindow,
+    DragResize(window::Direction),
     MinimizeWindow,
     ToggleMaximizeWindow,
     CloseWindow,
@@ -312,9 +308,12 @@ enum Message {
     TogglePalette,
     ClosePalette,
     PaletteQueryChanged(String),
+    PaletteCategoryChanged(PaletteCategory),
     PaletteMove(isize),
     PaletteSubmit,
     RunCommand(CommandId),
+    FileDialogOpenResult(Option<String>),
+    FileDialogSaveAsResult(Option<String>),
     // Settings & Self-Updater
     OpenSettings(SettingsTab),
     Settings(SettingsMsg),
@@ -359,6 +358,15 @@ enum Message {
     DiscordTick,
     // Assistant & Lookup Drawer
     Assistant(AssistantMsg),
+    AssistantScanFinished {
+        seq: u64,
+        tab_id: i32,
+        scan: AssistantScan,
+    },
+    AssistantAutoLookupFinished {
+        tab_id: i32,
+        matches: HashMap<String, String>,
+    },
     SetAssistantViewMode(AssistantViewMode),
     Lookup(LookupMsg),
     // Shortcuts Modal
@@ -380,6 +388,8 @@ enum Message {
     // Sidebar drag-to-resize
     SidebarResizeMove(f32),
     SidebarResizeEnd,
+    TabDragMove(f32),
+    TabDragEnd,
     // Keyboard shortcut dispatch
     KeyPressed(Key, Modifiers),
 }
@@ -410,6 +420,7 @@ struct EtherApp {
     // Command Palette
     palette_open: bool,
     palette_query: String,
+    palette_category: PaletteCategory,
     palette_selected: usize,
 
     // Settings Modal & Self-Updater
@@ -460,9 +471,14 @@ struct EtherApp {
 
     // Translate Workspace state
     sidebar_open: bool,
+    focus_mode: bool,
     sidebar_width: f32,
     resizing_sidebar: bool,
     sidebar_divider_hovered: bool,
+    hovered_tab_id: Option<i32>,
+    dragging_tab: Option<(i32, Option<(f32, f32)>)>,
+    editor_cursor_pos: Point,
+    editor_context_menu: Option<Point>,
     tabs: Vec<EditorTab>,
     active_tab_id: i32,
     tab_counter: i32,
@@ -498,11 +514,17 @@ struct EtherApp {
     assistant_mode: AssistantViewMode,
     assistant_tab: AssistantTab,
     assistant_scan: AssistantScan,
+    assistant_scanning: bool,
+    assistant_scan_seq: u64,
+    assistant_lookup_loading: bool,
     open_wikilinks: bool,
     open_infobox: bool,
     open_templates: bool,
     open_auto_rules: bool,
     open_refs: bool,
+    hide_matched_wikilinks: bool,
+    hide_matched_infobox: bool,
+    hide_matched_templates: bool,
     new_iw_lang: String,
     new_iw_title: String,
     dragging_pill: Option<DraggingPill>,
@@ -606,7 +628,6 @@ impl EtherApp {
             raw_scale
         };
         let initial_reduced = settings.prefers_reduced_motion();
-        let initial_sidebar_width = settings.effective_sidebar_width();
         let mut app = Self {
             project_root: project_root.clone(),
             app_dir: app_dir.clone(),
@@ -623,6 +644,7 @@ impl EtherApp {
             discord_last_idle: false,
             palette_open: false,
             palette_query: String::new(),
+            palette_category: PaletteCategory::All,
             palette_selected: 0,
             settings_open: false,
             settings_tab: SettingsTab::System,
@@ -673,9 +695,14 @@ impl EtherApp {
             rename_draft: String::new(),
             storage: StorageStats::default(),
             sidebar_open: true,
-            sidebar_width: initial_sidebar_width,
+            focus_mode: false,
+            sidebar_width: 281.0,
             resizing_sidebar: false,
             sidebar_divider_hovered: false,
+            hovered_tab_id: None,
+            dragging_tab: None,
+            editor_cursor_pos: Point::ORIGIN,
+            editor_context_menu: None,
             tabs,
             active_tab_id,
             tab_counter,
@@ -709,11 +736,17 @@ impl EtherApp {
             assistant_mode: AssistantViewMode::Off,
             assistant_tab: AssistantTab::Auto,
             assistant_scan: AssistantScan::default(),
+            assistant_scanning: false,
+            assistant_scan_seq: 0,
+            assistant_lookup_loading: false,
             open_wikilinks: true,
             open_infobox: true,
             open_templates: true,
             open_auto_rules: true,
             open_refs: true,
+            hide_matched_wikilinks: false,
+            hide_matched_infobox: false,
+            hide_matched_templates: false,
             new_iw_lang: String::new(),
             new_iw_title: String::new(),
             dragging_pill: None,
@@ -797,8 +830,17 @@ impl EtherApp {
     }
 
     fn force_close_tab(&mut self, id: i32) -> Task<Message> {
-        let closed_idx = self.tabs.iter().position(|t| t.id == id);
+        let closed_info = self
+            .tabs
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.id == id)
+            .map(|(i, t)| (i, t.title.clone()));
+        let closed_idx = closed_info.as_ref().map(|(i, _)| *i);
         self.tabs.retain(|t| t.id != id);
+        if let Some((idx, title)) = closed_info {
+            self.motion.trigger_tab_close(idx, title);
+        }
         if self.active_tab_id == id {
             if let Some(idx) = closed_idx {
                 self.active_tab_id = self
@@ -810,6 +852,7 @@ impl EtherApp {
             } else {
                 self.active_tab_id = self.tabs.first().map(|t| t.id).unwrap_or(0);
             }
+            self.motion.trigger_editor_tab_fade();
         }
         self.save_session();
         self.sync_preview_task()
@@ -828,6 +871,43 @@ impl EtherApp {
             self.tabs.get_mut(pos)
         } else {
             self.tabs.first_mut()
+        }
+    }
+
+    fn save_active_tab_to_path(&mut self, target_name: String) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let proj = ProjectService::new(&self.project_root);
+        let res = proj.save_workspace(
+            &target_name,
+            &tab.source_content,
+            &tab.content.text(),
+            &tab.game,
+            &tab.title_en,
+            &tab.title_vi,
+            tab.assistant_state.as_ref(),
+        );
+        if res.ok {
+            let saved_path = res.path.to_string_lossy().to_string();
+            let saved_name = res
+                .path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| target_name.clone());
+            let game = tab.game.clone();
+            if let Some(t) = self.active_tab_mut() {
+                t.file_path = Some(saved_path.clone());
+                t.title = saved_name.clone();
+                t.dirty = false;
+            }
+            let hist = HistoryService::new(&self.project_root);
+            let _ = hist.add_entry(&game, &saved_path, &saved_name, "JSON");
+            self.save_session();
+            self.refresh_local_disk_state();
+            self.toast = Some((true, strings::fmt(stt::FILE_SAVED, &[("name", &saved_name)])));
+        } else {
+            self.push_notification(false, strings::fmt(stt::FILE_SAVE_FAILED, &[("err", &res.message)]));
         }
     }
 
@@ -958,6 +1038,38 @@ impl EtherApp {
                     .set_translating_presence(&game, Some(&title), mode, is_idle);
             }
         }
+    }
+
+    fn spawn_rescan_active_tab_assistant(&mut self) -> Task<Message> {
+        let Some((tab_id, wt, game, st)) = self.active_tab().map(|t| {
+            (
+                t.id,
+                t.content.text(),
+                t.game.clone(),
+                t.assistant_state.clone(),
+            )
+        }) else {
+            self.assistant_scan = AssistantScan::default();
+            self.assistant_scanning = false;
+            return Task::none();
+        };
+        self.assistant_scan_seq = self.assistant_scan_seq.wrapping_add(1);
+        let seq = self.assistant_scan_seq;
+        self.assistant_scanning = true;
+        let root = self.project_root.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let db = DatabaseService::new(&root);
+                    let glossary = GlossaryService::new(&root);
+                    let rules = AssistantRuleService::new(&root);
+                    scan_wikitext(&wt, &game, &db, &glossary, &rules, st.as_ref())
+                })
+                .await
+                .unwrap_or_default()
+            },
+            move |scan| Message::AssistantScanFinished { seq, tab_id, scan },
+        )
     }
 
     fn rescan_active_tab_assistant(&mut self) {
@@ -1468,9 +1580,16 @@ impl EtherApp {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let keys = keyboard::listen().filter_map(|event| match event {
-            keyboard::Event::KeyPressed { key, modifiers, .. } => {
-                Some(Message::KeyPressed(key, modifiers))
+        let keys = iced::event::listen_with(|event, status, _win| match event {
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                let is_bare_slash = matches!(&key, Key::Character(c) if c.as_str() == "/")
+                    && !modifiers.control()
+                    && !modifiers.alt();
+                if is_bare_slash && status == iced::event::Status::Captured {
+                    None
+                } else {
+                    Some(Message::KeyPressed(key, modifiers))
+                }
             }
             _ => None,
         });
@@ -1478,6 +1597,12 @@ impl EtherApp {
         let resizes = window::resize_events().map(|(_id, sz)| Message::WindowResized(sz));
 
         let mut subs = vec![keys, resizes];
+
+        if self.screen == Screen::Translate {
+            subs.push(
+                iced::time::every(Duration::from_secs(30)).map(|_| Message::AutoSaveTick),
+            );
+        }
 
         if let Some(secs) = self.settings.auto_save_interval_secs() {
             subs.push(
@@ -1506,6 +1631,10 @@ impl EtherApp {
 
         if self.resizing_sidebar {
             subs.push(iced::event::listen_with(sidebar_resize_listener));
+        }
+
+        if self.dragging_tab.is_some() {
+            subs.push(iced::event::listen_with(tab_drag_listener));
         }
 
         if self.motion.is_active(self.any_loading(), self.any_download_anim()) {
@@ -1683,6 +1812,9 @@ impl EtherApp {
     fn update_inner(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::DragWindow => window::oldest().and_then(window::drag),
+            Message::DragResize(dir) => {
+                window::oldest().and_then(move |id| window::drag_resize(id, dir))
+            }
             Message::MinimizeWindow => window::oldest().and_then(|id| window::minimize(id, true)),
             Message::ToggleMaximizeWindow => Task::batch([
                 window::oldest().and_then(window::toggle_maximize),
@@ -1837,8 +1969,15 @@ impl EtherApp {
                 self.palette_selected = 0;
                 Task::none()
             }
+            Message::PaletteCategoryChanged(cat) => {
+                self.palette_category = cat;
+                self.palette_selected = 0;
+                Task::none()
+            }
             Message::PaletteMove(delta) => {
-                let count = filter_commands(&self.palette_query).len();
+                let is_translate = self.screen == Screen::Translate;
+                let count =
+                    filter_commands(&self.palette_query, is_translate, self.palette_category).len();
                 if count > 0 {
                     let next = (self.palette_selected as isize + delta).rem_euclid(count as isize);
                     self.palette_selected = next as usize;
@@ -1846,7 +1985,9 @@ impl EtherApp {
                 Task::none()
             }
             Message::PaletteSubmit => {
-                let matches = filter_commands(&self.palette_query);
+                let is_translate = self.screen == Screen::Translate;
+                let matches =
+                    filter_commands(&self.palette_query, is_translate, self.palette_category);
                 if let Some(cmd) = matches.get(self.palette_selected) {
                     let id = cmd.id;
                     self.palette_open = false;
@@ -1860,6 +2001,11 @@ impl EtherApp {
                 match cmd {
                     CommandId::GoHome => self.update(Message::SwitchScreen(Screen::Home)),
                     CommandId::GoTranslate => self.update(Message::SwitchScreen(Screen::Translate)),
+                    CommandId::OpenProjectFile => {
+                        let dir = self.project_root.join("projects");
+                        let initial_dir = if dir.exists() { dir } else { self.project_root.clone() };
+                        spawn_file_dialog_task(false, None, initial_dir)
+                    }
                     CommandId::OpenSettingsSystem => {
                         self.update(Message::OpenSettings(SettingsTab::System))
                     }
@@ -1906,6 +2052,21 @@ impl EtherApp {
                     }
                     CommandId::SaveActiveTab => {
                         self.update(Message::Translate(TranslateMsg::SaveActiveTab))
+                    }
+                    CommandId::SaveActiveTabAs => {
+                        let default_name = self.active_tab().map(|tab| {
+                            let raw = if !tab.title_vi.trim().is_empty() {
+                                tab.title_vi.trim()
+                            } else if !tab.title_en.trim().is_empty() {
+                                tab.title_en.trim()
+                            } else {
+                                tab.title.trim()
+                            };
+                            format!("{}.json", sanitize_filename(raw))
+                        });
+                        let dir = self.project_root.join("projects");
+                        let initial_dir = if dir.exists() { dir } else { self.project_root.clone() };
+                        spawn_file_dialog_task(true, default_name, initial_dir)
                     }
                     CommandId::FetchWikiEn => {
                         self.screen = Screen::Translate;
@@ -1957,6 +2118,11 @@ impl EtherApp {
                         self.screen = Screen::Translate;
                         self.update(Message::Translate(TranslateMsg::ToggleLookupDrawer))
                     }
+                    CommandId::ToggleFocusMode => {
+                        self.focus_mode = !self.focus_mode;
+                        self.screen = Screen::Translate;
+                        self.sync_preview_task()
+                    }
                     CommandId::CheckAppUpdate => {
                         self.settings_draft = self.settings.clone();
                         self.settings_tab = SettingsTab::System;
@@ -1965,6 +2131,15 @@ impl EtherApp {
                             self.sync_preview_task(),
                             self.update(Message::Settings(SettingsMsg::CheckAppUpdate)),
                         ])
+                    }
+                    CommandId::OpenLogFile => {
+                        let log_path = Logger::global().today_log_file_path();
+                        open_external_url(&log_path.to_string_lossy());
+                        Task::none()
+                    }
+                    CommandId::OpenAppFolder => {
+                        open_external_url(&self.project_root.to_string_lossy());
+                        Task::none()
                     }
                     CommandId::OpenShortcutsModal => self.update(Message::ToggleShortcutsModal),
                     CommandId::OpenOnboarding => {
@@ -1978,7 +2153,21 @@ impl EtherApp {
                     CommandId::OpenCredits => {
                         self.update(Message::OpenSettings(SettingsTab::Credits))
                     }
+                    CommandId::ExitApp => self.update(Message::CloseWindow),
                 }
+            }
+            Message::FileDialogOpenResult(path_opt) => {
+                if let Some(path) = path_opt {
+                    self.update(Message::Home(HomeMsg::OpenRecentFile(path)))
+                } else {
+                    Task::none()
+                }
+            }
+            Message::FileDialogSaveAsResult(path_opt) => {
+                if let Some(path) = path_opt {
+                    self.save_active_tab_to_path(path);
+                }
+                Task::none()
             }
 
             Message::OpenSettings(tab) => {
@@ -2937,16 +3126,82 @@ impl EtherApp {
 
             Message::SetAssistantViewMode(mode) => {
                 self.assistant_mode = mode;
+                let mut task = Task::none();
                 if mode != AssistantViewMode::Off {
-                    self.rescan_active_tab_assistant();
+                    task = self.spawn_rescan_active_tab_assistant();
                 } else {
                     self.dragging_pill = None;
+                    self.assistant_scanning = false;
                 }
                 self.refresh_discord_presence();
-                self.sync_preview_task()
+                Task::batch([task, self.sync_preview_task()])
             }
 
             Message::Assistant(amsg) => self.handle_assistant_msg(amsg),
+            Message::AssistantScanFinished { seq, tab_id, scan } => {
+                if seq == self.assistant_scan_seq {
+                    self.assistant_scanning = false;
+                    if self.active_tab_id == tab_id {
+                        self.assistant_scan = scan;
+                    }
+                }
+                Task::none()
+            }
+            Message::AssistantAutoLookupFinished { tab_id, matches } => {
+                self.assistant_lookup_loading = false;
+                if self.active_tab_id == tab_id {
+                    let mut filled = 0usize;
+                    for w in &mut self.assistant_scan.wikilinks {
+                        if w.draft_vi.trim().is_empty() {
+                            if let Some(vi) = matches.get(&w.target) {
+                                w.draft_vi = vi.clone();
+                                w.matched_db = true;
+                                filled += 1;
+                            }
+                        }
+                    }
+                    for ib in &mut self.assistant_scan.infobox {
+                        if ib.draft_vi.trim().is_empty() {
+                            if let Some(vi) = matches.get(&ib.source_val) {
+                                ib.draft_vi = vi.clone();
+                                ib.matched_db = true;
+                                filled += 1;
+                            }
+                        }
+                    }
+                    for t in &mut self.assistant_scan.templates {
+                        if t.draft_vi.trim().is_empty() {
+                            if let Some(vi) = matches.get(&t.source_val) {
+                                t.draft_vi = vi.clone();
+                                t.matched_db = true;
+                                filled += 1;
+                            }
+                        }
+                    }
+                    for ar in &mut self.assistant_scan.auto_rules {
+                        if ar.draft_vi.trim().is_empty() {
+                            if let Some(vi) = matches.get(&ar.source_text) {
+                                ar.draft_vi = vi.clone();
+                                ar.matched_db = true;
+                                filled += 1;
+                            }
+                        }
+                    }
+                    if filled > 0 {
+                        self.sync_scan_to_tab_state();
+                        self.save_session();
+                    }
+                    self.show_toast(
+                        filled > 0,
+                        if filled > 0 {
+                            format!("Đã tra cứu DB tự động: điền {filled} mục")
+                        } else {
+                            "Không tìm thấy thêm mục nào khớp trong DB".to_string()
+                        },
+                    );
+                }
+                Task::none()
+            }
 
             Message::Lookup(lmsg) => self.handle_lookup_msg(lmsg),
 
@@ -3163,21 +3418,101 @@ impl EtherApp {
                 }
                 Task::none()
             }
+            Message::TabDragMove(x) => {
+                if let Some((tab_id, ref mut span_opt)) = self.dragging_tab {
+                    match *span_opt {
+                        None => *span_opt = Some((x, x)),
+                        Some((ref mut anchor, ref mut cur)) => {
+                            *cur = x;
+                            let dx = x - *anchor;
+                            if dx.abs() >= 65.0 {
+                                if let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) {
+                                    if dx < 0.0 && pos > 0 {
+                                        self.tabs.swap(pos, pos - 1);
+                                        *anchor = x;
+                                    } else if dx > 0.0 && pos + 1 < self.tabs.len() {
+                                        self.tabs.swap(pos, pos + 1);
+                                        *anchor = x;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::TabDragEnd => {
+                if self.dragging_tab.take().is_some() {
+                    self.save_session();
+                }
+                Task::none()
+            }
 
             Message::KeyPressed(key, mods) => self.handle_key_shortcut(key, mods),
         }
     }
 
     fn handle_translate_msg(&mut self, msg: TranslateMsg) -> Task<Message> {
+        if !matches!(
+            msg,
+            TranslateMsg::EditorCursorMoved(_) | TranslateMsg::OpenContextMenu
+        ) {
+            self.editor_context_menu = None;
+        }
         match msg {
+            TranslateMsg::HoverTab(id) => {
+                self.hovered_tab_id = id;
+                Task::none()
+            }
+            TranslateMsg::TabDragStart(id) => {
+                self.dragging_tab = Some((id, None));
+                self.update(Message::Translate(TranslateMsg::SelectTab(id)))
+            }
+            TranslateMsg::Assistant(amsg) => self.handle_assistant_msg(amsg),
+            TranslateMsg::Lookup(lmsg) => self.update(Message::Lookup(lmsg)),
+            TranslateMsg::FocusEditor => operation::focus(editor_input_id()),
+            TranslateMsg::EditorCursorMoved(pt) => {
+                self.editor_cursor_pos = pt;
+                Task::none()
+            }
+            TranslateMsg::OpenContextMenu => {
+                if self.assistant_mode == AssistantViewMode::Off && !self.has_overlay_open() {
+                    self.editor_context_menu = Some(self.editor_cursor_pos);
+                }
+                Task::none()
+            }
+            TranslateMsg::CloseContextMenu => {
+                self.editor_context_menu = None;
+                Task::none()
+            }
+            TranslateMsg::LookupSelectedInDb => {
+                self.editor_context_menu = None;
+                let sel = self
+                    .active_tab()
+                    .and_then(|t| t.content.selection())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                self.lookup_drawer_open = true;
+                self.lookup_tab = LookupTab::Database;
+                if let Some(term) = sel {
+                    self.db_query = term;
+                    self.db_page = 1;
+                    return Task::batch([
+                        self.sync_preview_task(),
+                        self.update(Message::Lookup(LookupMsg::DbSearchSubmit)),
+                    ]);
+                }
+                self.sync_preview_task()
+            }
             TranslateMsg::SelectTab(id) => {
                 if self.active_tab_id != id {
                     self.active_tab_id = id;
                     self.motion.trigger_editor_tab_fade();
                 }
                 self.dragging_pill = None;
+                let mut rescan_task = Task::none();
                 if self.assistant_mode != AssistantViewMode::Off {
-                    self.rescan_active_tab_assistant();
+                    rescan_task = self.spawn_rescan_active_tab_assistant();
                 }
                 self.refresh_discord_presence();
                 self.save_session();
@@ -3188,11 +3523,11 @@ impl EtherApp {
                         .active_tab()
                         .is_some_and(|t| t.preview_html.is_none());
                     if needs_parse {
-                        return self.refresh_preview_task();
+                        return Task::batch([rescan_task, self.refresh_preview_task()]);
                     }
-                    return self.sync_preview_task();
+                    return Task::batch([rescan_task, self.sync_preview_task()]);
                 }
-                Task::none()
+                rescan_task
             }
             TranslateMsg::NewTab => {
                 self.tab_counter += 1;
@@ -3203,6 +3538,8 @@ impl EtherApp {
                     .unwrap_or_else(|| "hsr".to_string());
                 self.tabs.push(EditorTab::new(id, &game));
                 self.active_tab_id = id;
+                self.motion.trigger_tab_open(id);
+                self.motion.trigger_editor_tab_fade();
                 self.save_session();
                 self.sync_preview_task()
             }
@@ -3237,6 +3574,10 @@ impl EtherApp {
                 Task::none()
             }
             TranslateMsg::SelectGame(gid) => {
+                if !self.games.iter().any(|g| g.game_id == gid && g.installed) {
+                    self.show_toast(false, "Game này chưa tải dữ liệu ở Trang chủ");
+                    return Task::none();
+                }
                 if let Some(tab) = self.active_tab_mut() {
                     tab.game = gid;
                 }
@@ -3392,7 +3733,12 @@ impl EtherApp {
 
             // Editor & Formatting
             TranslateMsg::EditorAction(action) => {
+                let is_paste = matches!(
+                    action,
+                    text_editor::Action::Edit(text_editor::Edit::Paste(_))
+                );
                 let is_edit = action.is_edit();
+                let mut should_precount = false;
                 if let Some(tab) = self.active_tab_mut() {
                     if is_edit {
                         let prev = tab.content.text();
@@ -3400,6 +3746,12 @@ impl EtherApp {
                         tab.dirty = true;
                     }
                     tab.content.perform(action);
+                    if is_paste && tab.content.text().len() > 2_000 {
+                        should_precount = true;
+                    }
+                }
+                if should_precount {
+                    return self.spawn_rescan_active_tab_assistant();
                 }
                 Task::none()
             }
@@ -3417,37 +3769,7 @@ impl EtherApp {
                     };
                     format!("{}.json", sanitize_filename(raw))
                 });
-                let proj = ProjectService::new(&self.project_root);
-                let res = proj.save_workspace(
-                    &target_name,
-                    &tab.source_content,
-                    &tab.content.text(),
-                    &tab.game,
-                    &tab.title_en,
-                    &tab.title_vi,
-                    tab.assistant_state.as_ref(),
-                );
-                if res.ok {
-                    let saved_path = res.path.to_string_lossy().to_string();
-                    let saved_name = res
-                        .path
-                        .file_name()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| target_name.clone());
-                    let game = tab.game.clone();
-                    if let Some(t) = self.active_tab_mut() {
-                        t.file_path = Some(saved_path.clone());
-                        t.title = saved_name.clone();
-                        t.dirty = false;
-                    }
-                    let hist = HistoryService::new(&self.project_root);
-                    let _ = hist.add_entry(&game, &saved_path, &saved_name, "JSON");
-                    self.save_session();
-                    self.refresh_local_disk_state();
-                    self.toast = Some((true, strings::fmt(stt::FILE_SAVED, &[("name", &saved_name)])));
-                } else {
-                    self.push_notification(false, strings::fmt(stt::FILE_SAVE_FAILED, &[("err", &res.message)]));
-                }
+                self.save_active_tab_to_path(target_name);
                 Task::none()
             }
             TranslateMsg::PasteClipboard => iced::clipboard::read().map(Message::ClipboardReadForPaste),
@@ -3796,6 +4118,100 @@ impl EtherApp {
                 self.dragging_pill = None;
                 Task::none()
             }
+            AssistantMsg::CloseMask => {
+                self.update(Message::SetAssistantViewMode(AssistantViewMode::Off))
+            }
+            AssistantMsg::AutoLookupAll => {
+                let Some(tab) = self.active_tab() else {
+                    return Task::none();
+                };
+                let tab_id = tab.id;
+                let game = tab.game.clone();
+                let mut terms: Vec<String> = Vec::new();
+                for w in &self.assistant_scan.wikilinks {
+                    if w.draft_vi.trim().is_empty() {
+                        terms.push(w.target.clone());
+                    }
+                }
+                for ib in &self.assistant_scan.infobox {
+                    if ib.draft_vi.trim().is_empty() {
+                        terms.push(ib.source_val.clone());
+                    }
+                }
+                for t in &self.assistant_scan.templates {
+                    if t.draft_vi.trim().is_empty() {
+                        terms.push(t.source_val.clone());
+                    }
+                }
+                for ar in &self.assistant_scan.auto_rules {
+                    if ar.draft_vi.trim().is_empty() {
+                        terms.push(ar.source_text.clone());
+                    }
+                }
+                if terms.is_empty() {
+                    self.show_toast(true, "Không có mục trống nào cần tra cứu DB");
+                    return Task::none();
+                }
+                self.assistant_lookup_loading = true;
+                let root = self.project_root.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let db = DatabaseService::new(&root);
+                            let mut query_terms: Vec<String> = Vec::new();
+                            for t in &terms {
+                                query_terms.push(t.clone());
+                                if t.contains(';') {
+                                    for p in t.split(';') {
+                                        let pt = p.trim();
+                                        if !pt.is_empty() {
+                                            query_terms.push(pt.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                            let raw = db.batch_get_exact_matches(Some(&game), &query_terms);
+                            let lookup_one = |k: &str| -> Option<String> {
+                                raw.get(k).and_then(|rec| {
+                                    let vi = if !rec.name_vi.trim().is_empty() {
+                                        rec.name_vi.clone()
+                                    } else {
+                                        rec.description_vi.clone()
+                                    };
+                                    if vi.trim().is_empty() { None } else { Some(vi) }
+                                })
+                            };
+                            let mut out = HashMap::new();
+                            for t in &terms {
+                                if let Some(vi) = lookup_one(t) {
+                                    out.insert(t.clone(), vi);
+                                } else if t.contains(';') {
+                                    let mut parts_vi = Vec::new();
+                                    let mut any = false;
+                                    for p in t.split(';') {
+                                        let pt = p.trim();
+                                        if pt.is_empty() {
+                                            parts_vi.push(String::new());
+                                        } else if let Some(vi) = lookup_one(pt) {
+                                            any = true;
+                                            parts_vi.push(vi);
+                                        } else {
+                                            parts_vi.push(pt.to_string());
+                                        }
+                                    }
+                                    if any {
+                                        out.insert(t.clone(), parts_vi.join(";"));
+                                    }
+                                }
+                            }
+                            out
+                        })
+                        .await
+                        .unwrap_or_default()
+                    },
+                    move |matches| Message::AssistantAutoLookupFinished { tab_id, matches },
+                )
+            }
             AssistantMsg::Rescan => {
                 self.sync_scan_to_tab_state();
                 self.rescan_active_tab_assistant();
@@ -3805,12 +4221,28 @@ impl EtherApp {
             AssistantMsg::ToggleDrawer => {
                 self.update(Message::Translate(TranslateMsg::ToggleLookupDrawer))
             }
+            AssistantMsg::OpenHomeForDownload => self.update(Message::SwitchScreen(Screen::Home)),
             AssistantMsg::ToggleBlock(blk) => {
                 match blk {
                     AutoBlock::Wikilinks => self.open_wikilinks = !self.open_wikilinks,
                     AutoBlock::Infobox => self.open_infobox = !self.open_infobox,
                     AutoBlock::Templates => self.open_templates = !self.open_templates,
                     AutoBlock::AutoRules => self.open_auto_rules = !self.open_auto_rules,
+                }
+                Task::none()
+            }
+            AssistantMsg::ToggleHideMatched(blk) => {
+                match blk {
+                    AutoBlock::Wikilinks => {
+                        self.hide_matched_wikilinks = !self.hide_matched_wikilinks;
+                    }
+                    AutoBlock::Infobox => {
+                        self.hide_matched_infobox = !self.hide_matched_infobox;
+                    }
+                    AutoBlock::Templates => {
+                        self.hide_matched_templates = !self.hide_matched_templates;
+                    }
+                    AutoBlock::AutoRules => {}
                 }
                 Task::none()
             }
@@ -4409,6 +4841,7 @@ impl EtherApp {
                 self.bulk_paste_output.perform(act);
                 Task::none()
             }
+            LookupMsg::OpenHomeForDownload => self.update(Message::SwitchScreen(Screen::Home)),
             LookupMsg::BulkApplyPastedOutput => {
                 let raw = self.bulk_paste_output.text();
                 let parsed = parse_bulk_prose_output(&raw);
@@ -4459,7 +4892,7 @@ impl EtherApp {
         if ctrl {
             if let Key::Character(ref ch) = key {
                 match ch.to_ascii_lowercase().as_str() {
-                    "k" => return self.update(Message::TogglePalette),
+                    "/" => return self.update(Message::TogglePalette),
                     "1" if !self.has_overlay_open() => {
                         return self.update(Message::SwitchScreen(Screen::Home));
                     }
@@ -4468,17 +4901,41 @@ impl EtherApp {
                     }
                     "," => return self.update(Message::OpenSettings(SettingsTab::System)),
                     "t" if mods.shift() => return self.update(Message::ToggleTheme),
+                    "o" if !self.has_overlay_open() => {
+                        return self.update(Message::RunCommand(CommandId::OpenProjectFile));
+                    }
+                    "s" if mods.shift() && self.screen == Screen::Translate && !self.has_overlay_open() => {
+                        return self.update(Message::RunCommand(CommandId::SaveActiveTabAs));
+                    }
                     "s" if self.screen == Screen::Translate && !self.has_overlay_open() => {
                         return self.update(Message::Translate(TranslateMsg::SaveActiveTab));
                     }
                     "n" if self.screen == Screen::Translate && !self.has_overlay_open() => {
                         return self.update(Message::Translate(TranslateMsg::NewTab));
                     }
+                    "w" if self.screen == Screen::Translate && !self.has_overlay_open() && self.active_tab_id > 0 => {
+                        return self.update(Message::Translate(TranslateMsg::CloseTab(self.active_tab_id)));
+                    }
                     "f" | "h" if self.screen == Screen::Translate && !self.has_overlay_open() => {
                         return self.update(Message::Translate(TranslateMsg::ToggleFindBar));
                     }
-                    "b" if self.screen == Screen::Translate && !self.has_overlay_open() => {
+                    "\\" if self.screen == Screen::Translate && !self.has_overlay_open() => {
                         return self.update(Message::Translate(TranslateMsg::ToggleSidebar));
+                    }
+                    "b" if mods.shift() && self.screen == Screen::Translate && !self.has_overlay_open() => {
+                        return self.update(Message::Translate(TranslateMsg::ToggleSidebar));
+                    }
+                    "b" if self.screen == Screen::Translate && !self.has_overlay_open() && self.assistant_mode == AssistantViewMode::Off => {
+                        return self.update(Message::Translate(TranslateMsg::WrapSelection(WrapKind::Bold)));
+                    }
+                    "i" if self.screen == Screen::Translate && !self.has_overlay_open() && self.assistant_mode == AssistantViewMode::Off => {
+                        return self.update(Message::Translate(TranslateMsg::WrapSelection(WrapKind::Italic)));
+                    }
+                    "k" if mods.shift() && self.screen == Screen::Translate && !self.has_overlay_open() && self.assistant_mode == AssistantViewMode::Off => {
+                        return self.update(Message::Translate(TranslateMsg::WrapSelection(WrapKind::PipeLink)));
+                    }
+                    "k" if self.screen == Screen::Translate && !self.has_overlay_open() && self.assistant_mode == AssistantViewMode::Off => {
+                        return self.update(Message::Translate(TranslateMsg::WrapSelection(WrapKind::Wikilink)));
                     }
                     "a" if mods.shift() && !self.has_overlay_open() => {
                         self.screen = Screen::Translate;
@@ -4494,10 +4951,18 @@ impl EtherApp {
                     "u" if mods.shift() && self.screen == Screen::Translate && !self.has_overlay_open() => {
                         return self.update(Message::Translate(TranslateMsg::OpenPublishModal));
                     }
-                    "z" if self.screen == Screen::Translate && !self.has_overlay_open() => {
+                    "z" if self.screen == Screen::Translate
+                        && !self.has_overlay_open()
+                        && self.assistant_mode == AssistantViewMode::Off
+                        && !self.find_open =>
+                    {
                         return self.update(Message::Translate(TranslateMsg::Undo));
                     }
-                    "y" if self.screen == Screen::Translate && !self.has_overlay_open() => {
+                    "y" if self.screen == Screen::Translate
+                        && !self.has_overlay_open()
+                        && self.assistant_mode == AssistantViewMode::Off
+                        && !self.find_open =>
+                    {
                         return self.update(Message::Translate(TranslateMsg::Redo));
                     }
                     "=" | "+" if mods.alt() => {
@@ -4523,6 +4988,14 @@ impl EtherApp {
             }
         }
 
+        if !ctrl && !mods.alt() && !self.has_overlay_open() {
+            if let Key::Character(ref ch) = key {
+                if ch.as_str() == "/" {
+                    return self.update(Message::TogglePalette);
+                }
+            }
+        }
+
         if let Key::Named(named) = key {
             match named {
                 keyboard::key::Named::Escape => {
@@ -4532,6 +5005,10 @@ impl EtherApp {
                     }
                     if self.palette_open {
                         return self.update(Message::ClosePalette);
+                    }
+                    if self.editor_context_menu.is_some() {
+                        self.editor_context_menu = None;
+                        return Task::none();
                     }
                     if self.shortcuts_modal_open {
                         return self.update(Message::ToggleShortcutsModal);
@@ -4554,6 +5031,11 @@ impl EtherApp {
                     if self.find_open {
                         return self.update(Message::Translate(TranslateMsg::ToggleFindBar));
                     }
+                    if self.screen == Screen::Translate
+                        && self.assistant_mode != AssistantViewMode::Off
+                    {
+                        return self.update(Message::SetAssistantViewMode(AssistantViewMode::Off));
+                    }
                     if self.renaming_path.is_some() {
                         return self.update(Message::Home(HomeMsg::CancelRenameFile));
                     }
@@ -4571,8 +5053,28 @@ impl EtherApp {
                 keyboard::key::Named::ArrowDown if self.palette_open => {
                     return self.update(Message::PaletteMove(1));
                 }
+                keyboard::key::Named::Tab
+                    if ctrl && self.screen == Screen::Translate && !self.has_overlay_open() && self.tabs.len() > 1 =>
+                {
+                    if let Some(pos) = self.tabs.iter().position(|t| t.id == self.active_tab_id) {
+                        let next_pos = if mods.shift() {
+                            (pos + self.tabs.len() - 1) % self.tabs.len()
+                        } else {
+                            (pos + 1) % self.tabs.len()
+                        };
+                        let next_id = self.tabs[next_pos].id;
+                        return self.update(Message::Translate(TranslateMsg::SelectTab(next_id)));
+                    }
+                }
                 keyboard::key::Named::F1 => {
                     return self.update(Message::ToggleShortcutsModal);
+                }
+                keyboard::key::Named::F2 if !self.has_overlay_open() => {
+                    self.screen = Screen::Translate;
+                    return self.update(Message::Translate(TranslateMsg::ToggleAssistantMode));
+                }
+                keyboard::key::Named::F11 if !self.has_overlay_open() => {
+                    return self.update(Message::RunCommand(CommandId::ToggleFocusMode));
                 }
                 keyboard::key::Named::F5 if !self.has_overlay_open() => {
                     if self.screen == Screen::Home {
@@ -4731,298 +5233,179 @@ impl EtherApp {
                     AppTheme::Dark
                 };
 
-                let build_translate = || {
-                    view_translate(TranslateViewProps {
-                        palette: p_screen,
-                        app_theme: effective_theme,
-                        sidebar_open: self.sidebar_open,
-                        sidebar_width: self.sidebar_width,
-                        resizing_sidebar: self.resizing_sidebar,
-                        sidebar_divider_hovered: self.sidebar_divider_hovered,
-                        tabs: &self.tabs,
-                        active_tab_id: self.active_tab_id,
-                        syntax_mode: self.syntax_mode,
-                        word_wrap: self.word_wrap,
-                        editor_font_size: self.editor_font_size,
-                        editor_line_height: self.settings.line_height_scale(),
-                        editor_font_family: self.settings.clean_font_family(),
-                        preview_mode: effective_preview,
-                        assistant_active: self.assistant_mode != AssistantViewMode::Off,
-                        lookup_drawer_open: self.lookup_drawer_open,
-                        preview_loading: self.preview_loading,
-                        preview_error: self.preview_error.as_deref(),
-                        webview_unavailable: self.webview_unavailable.as_deref(),
-                        fetching_en: self.fetching_en,
-                        recent_changes: &self.recent_changes,
-                        recent_changes_loading: self.recent_changes_loading,
-                        queue: &self.queue,
-                        queue_index: self.queue_index,
-                        find_open: self.find_open,
-                        find_query: &self.find_query,
-                        replace_query: &self.replace_query,
-                        find_case_sensitive: self.find_case_sensitive,
-                        bot_configured,
-                        bot_user: &self.settings.bot_user,
-                        last_saved_time: &self.last_saved_time,
-                        sidebar_t: self.motion.sidebar.value,
-                        find_bar_t: self.motion.find_bar.value,
-                        editor_tab_fade: self.motion.editor_tab_fade.value,
-                        reduced,
-                        spinner_angle,
-                        pulse_alpha,
-                        panels_animating,
-                    })
-                    .map(Message::Translate)
-                };
-
                 let st_opt = self.active_tab().and_then(|t| t.assistant_state.as_ref());
+                let active_game_db_ok = self.active_tab().is_some_and(|t| {
+                    self.games.iter().any(|g| g.game_id == t.game && g.installed)
+                });
+                let avail_games = [
+                    self.games.iter().any(|g| g.game_id == "genshin" && g.installed),
+                    self.games.iter().any(|g| g.game_id == "hsr" && g.installed),
+                    self.games.iter().any(|g| g.game_id == "zzz" && g.installed),
+                ];
+                let lookup_game_db_ok = if self.db_game == "all" {
+                    self.games.iter().any(|g| g.installed)
+                } else {
+                    self.games.iter().any(|g| g.game_id == self.db_game && g.installed)
+                };
                 let flash_ref = self
                     .motion
                     .assistant_flash
                     .as_ref()
                     .map(|f| (f.tag.as_str(), f.positive, f.intensity));
-                let build_assistant_pane = || {
-                    let tab_title = self
-                        .active_tab()
-                        .map(|t| t.title.as_str())
-                        .unwrap_or(sa::UNTITLED_SHORT);
-                    let mode_strip = container(
-                        row![
-                            button(
-                                row![
-                                    Icon::Translate.view(14.0, p_screen.text_secondary),
-                                    text(sas::MODE_STRIP_EDITOR).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
-                                ]
-                                .spacing(6)
-                                .align_y(Alignment::Center),
-                            )
-                            .padding([6, 11])
-                            .on_press(Message::SetAssistantViewMode(AssistantViewMode::Off))
-                            .style(theme::segmented_tab_btn(
-                                p_screen,
-                                self.assistant_mode == AssistantViewMode::Off
-                            )),
-                            button(
-                                row![
-                                    Icon::Sparkles.view(14.0, p_screen.accent),
-                                    text(sas::MODE_STRIP_FULL).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
-                                ]
-                                .spacing(6)
-                                .align_y(Alignment::Center),
-                            )
-                            .padding([6, 11])
-                            .on_press(Message::SetAssistantViewMode(AssistantViewMode::Full))
-                            .style(theme::segmented_tab_btn(
-                                p_screen,
-                                self.assistant_mode == AssistantViewMode::Full
-                            )),
-                            button(
-                                row![
-                                    Icon::Columns.view(14.0, p_screen.accent),
-                                    text(sas::MODE_STRIP_SPLIT).font(theme::FONT_MEDIUM).size(theme::TEXT_META),
-                                ]
-                                .spacing(6)
-                                .align_y(Alignment::Center),
-                            )
-                            .padding([6, 11])
-                            .on_press(Message::SetAssistantViewMode(AssistantViewMode::Split))
-                            .style(theme::segmented_tab_btn(
-                                p_screen,
-                                self.assistant_mode == AssistantViewMode::Split
-                            )),
-                            space::horizontal(),
-                            container(
-                                text(tab_title)
-                                    .size(theme::TEXT_META)
-                                    .color(p_screen.text_secondary)
-                                    .wrapping(text::Wrapping::None),
-                            )
-                            .max_width(240)
-                            .clip(true),
-                            button(
-                                row![Icon::Save.view(14.0, p_screen.text_primary), text(sc::SAVE).font(theme::FONT_MEDIUM).size(theme::TEXT_META)]
-                                    .spacing(5)
-                                    .align_y(Alignment::Center),
-                            )
-                            .padding([6, 11])
-                            .on_press(Message::Translate(TranslateMsg::SaveActiveTab))
-                            .style(theme::subtle_btn(p_screen)),
-                        ]
-                        .spacing(6)
-                        .align_y(Alignment::Center),
-                    )
-                    .width(Fill)
-                    .padding([6, 12])
-                    .style(theme::chrome_bar_style(p_screen));
-
-                    let body = view_assistant(AssistantViewProps {
-                        palette: p_screen,
-                        active_tab: self.assistant_tab,
-                        scan: &self.assistant_scan,
-                        drawer_open: self.lookup_drawer_open,
-                        has_backup_wikilink: st_opt.is_some_and(|s| s.backup_wikilink.is_some()),
-                        has_backup_infobox: st_opt.is_some_and(|s| s.backup_infobox.is_some()),
-                        has_backup_template: st_opt.is_some_and(|s| s.backup_template.is_some()),
-                        has_backup_auto: st_opt.is_some_and(|s| s.backup_auto.is_some()),
-                        has_backup_interwiki: st_opt.is_some_and(|s| s.backup_interwiki.is_some()),
-                        has_backup_ref: st_opt.is_some_and(|s| s.backup_ref.is_some()),
-                        has_backup_prose: st_opt.is_some_and(|s| s.backup_prose.is_some()),
-                        has_backup_global: st_opt.is_some_and(|s| s.backup_global.is_some()),
-                        new_iw_lang: &self.new_iw_lang,
-                        new_iw_title: &self.new_iw_title,
-                        dragging_pill: self.dragging_pill.as_ref(),
-                        tab_pill_pos: self.motion.assistant_pill.value,
-                        acc_wikilinks: self.motion.acc_wikilinks.value,
-                        acc_infobox: self.motion.acc_infobox.value,
-                        acc_templates: self.motion.acc_templates.value,
-                        acc_auto_rules: self.motion.acc_auto_rules.value,
-                        acc_refs: self.motion.acc_refs.value,
-                        flash: flash_ref,
-                        reduced,
-                    })
-                    .map(Message::Assistant);
-
-                    column![mode_strip, body].width(Fill).height(Fill)
-                };
-
                 let asst_t = self.motion.assistant_split.value.clamp(0.0, 1.0);
-                let center: Element<'_, Message> = if asst_t <= 0.01 {
-                    build_translate()
-                } else if asst_t >= 0.99 {
-                    build_assistant_pane().into()
+                let assistant_mask: Option<Element<'_, TranslateMsg>> = if asst_t > 0.01 {
+                    let p_mask = p_screen.with_alpha(asst_t);
+                    Some(
+                        view_assistant(AssistantViewProps {
+                            palette: p_mask,
+                            active_tab: self.assistant_tab,
+                            scan: &self.assistant_scan,
+                            game_db_available: active_game_db_ok,
+                            scanning: self.assistant_scanning,
+                            auto_lookup_loading: self.assistant_lookup_loading,
+                            hide_matched_wikilinks: self.hide_matched_wikilinks,
+                            hide_matched_infobox: self.hide_matched_infobox,
+                            hide_matched_templates: self.hide_matched_templates,
+                            has_backup_wikilink: st_opt
+                                .is_some_and(|s| s.backup_wikilink.is_some()),
+                            has_backup_infobox: st_opt
+                                .is_some_and(|s| s.backup_infobox.is_some()),
+                            has_backup_template: st_opt
+                                .is_some_and(|s| s.backup_template.is_some()),
+                            has_backup_auto: st_opt.is_some_and(|s| s.backup_auto.is_some()),
+                            has_backup_interwiki: st_opt
+                                .is_some_and(|s| s.backup_interwiki.is_some()),
+                            has_backup_ref: st_opt.is_some_and(|s| s.backup_ref.is_some()),
+                            has_backup_prose: st_opt.is_some_and(|s| s.backup_prose.is_some()),
+                            has_backup_global: st_opt.is_some_and(|s| s.backup_global.is_some()),
+                            new_iw_lang: &self.new_iw_lang,
+                            new_iw_title: &self.new_iw_title,
+                            dragging_pill: self.dragging_pill.as_ref(),
+                            tab_pill_pos: self.motion.assistant_pill.value,
+                            acc_wikilinks: self.motion.acc_wikilinks.value,
+                            acc_infobox: self.motion.acc_infobox.value,
+                            acc_templates: self.motion.acc_templates.value,
+                            acc_auto_rules: self.motion.acc_auto_rules.value,
+                            acc_refs: self.motion.acc_refs.value,
+                            flash: flash_ref,
+                            reduced,
+                        })
+                        .map(TranslateMsg::Assistant),
+                    )
                 } else {
-                    let right_portion = ((asst_t * 100.0).round() as u16).clamp(1, 99);
-                    let left_portion = 100 - right_portion;
-                    row![
-                        container(build_translate())
-                            .width(FillPortion(left_portion))
-                            .height(Fill),
-                        container(space::vertical().height(Fill))
-                            .width(Length::Fixed(1.0))
-                            .style(theme::divider_style(p_screen)),
-                        container(build_assistant_pane())
-                            .width(FillPortion(right_portion))
-                            .height(Fill),
-                    ]
-                    .height(Fill)
-                    .into()
+                    None
                 };
 
                 let drawer_t = self.motion.lookup_drawer.value.clamp(0.0, 1.0);
-                let workspace_body: Element<'_, Message> = if self.lookup_drawer_open || drawer_t > 0.01 {
-                    let empty_flags: &[LookupFlag] = &[];
-                    let flags = st_opt
-                        .map(|s| s.lookup_flags.as_slice())
-                        .unwrap_or(empty_flags);
-                    let active_flag_index = st_opt
-                        .map(|s| s.active_lookup_flag_index)
-                        .unwrap_or(-1);
-                    let p_drawer = p_screen.with_alpha(drawer_t);
-                    let raw_drawer = view_lookup_drawer(LookupDrawerProps {
-                        palette: p_drawer,
-                        active_tab: self.lookup_tab,
-                        db_query: &self.db_query,
-                        db_game: &self.db_game,
-                        db_column: &self.db_column,
-                        db_case_sensitive: self.db_case_sensitive,
-                        db_page: self.db_page,
-                        db_result: &self.db_result,
-                        flags,
-                        active_flag_index,
-                        flag_input: &self.flag_input,
-                        glossary_category: &self.glossary_category,
-                        glossary_search: &self.glossary_search,
-                        glossary_items: &self.glossary_items,
-                        glossary_new_en: &self.glossary_new_en,
-                        glossary_new_vi: &self.glossary_new_vi,
-                        glossary_new_cat: &self.glossary_new_cat,
-                        prose_count: self.assistant_scan.prose.len(),
-                        bulk_prompt_template: &self.bulk_prompt_template,
-                        bulk_paste_output: &self.bulk_paste_output,
-                        tab_pill_pos: self.motion.lookup_pill.value,
-                        flag_pop: self.motion.lookup_flag_pop.value,
-                        glossary_pop: self.motion.glossary_add_pop.value,
-                        reduced,
-                    })
-                    .map(Message::Lookup);
-
-                    let is_long_article = self
-                        .active_tab()
-                        .map(|t| t.content.text().len() > 25_000)
-                        .unwrap_or(false);
-                    let drawer_animating = !reduced && drawer_t > 0.01 && drawer_t < 0.995;
-
-                    if drawer_animating && is_long_article {
-                        let overlay_drawer: Element<'_, Message> = MotionBox::new(raw_drawer)
-                            .offset((1.0 - drawer_t) * 420.0, 0.0)
-                            .clip(true)
-                            .into();
-                        let overlay = container(
-                            row![
-                                space::horizontal(),
-                                container(space::vertical().height(Fill))
-                                    .width(Length::Fixed(1.0))
-                                    .style(theme::divider_style(p_drawer)),
-                                overlay_drawer,
-                            ]
-                            .height(Fill),
+                let lookup_drawer: Option<Element<'_, TranslateMsg>> =
+                    if self.lookup_drawer_open || drawer_t > 0.01 {
+                        let empty_flags: &[LookupFlag] = &[];
+                        let flags = st_opt
+                            .map(|s| s.lookup_flags.as_slice())
+                            .unwrap_or(empty_flags);
+                        let active_flag_index = st_opt
+                            .map(|s| s.active_lookup_flag_index)
+                            .unwrap_or(-1);
+                        let p_drawer = p_screen.with_alpha(drawer_t);
+                        Some(
+                            view_lookup_drawer(LookupDrawerProps {
+                                palette: p_drawer,
+                                active_tab: self.lookup_tab,
+                                db_query: &self.db_query,
+                                db_game: &self.db_game,
+                                db_column: &self.db_column,
+                                db_case_sensitive: self.db_case_sensitive,
+                                db_page: self.db_page,
+                                db_result: &self.db_result,
+                                game_db_available: lookup_game_db_ok,
+                                available_games: avail_games,
+                                flags,
+                                active_flag_index,
+                                flag_input: &self.flag_input,
+                                glossary_category: &self.glossary_category,
+                                glossary_search: &self.glossary_search,
+                                glossary_items: &self.glossary_items,
+                                glossary_new_en: &self.glossary_new_en,
+                                glossary_new_vi: &self.glossary_new_vi,
+                                glossary_new_cat: &self.glossary_new_cat,
+                                prose_count: self.assistant_scan.prose.len(),
+                                bulk_prompt_template: &self.bulk_prompt_template,
+                                bulk_paste_output: &self.bulk_paste_output,
+                                tab_pill_pos: self.motion.lookup_pill.value,
+                                flag_pop: self.motion.lookup_flag_pop.value,
+                                glossary_pop: self.motion.glossary_add_pop.value,
+                                reduced,
+                            })
+                            .map(TranslateMsg::Lookup),
                         )
-                        .width(Fill)
-                        .height(Fill);
-                        stack![container(center).width(Fill).height(Fill), overlay]
-                            .width(Fill)
-                            .height(Fill)
-                            .into()
                     } else {
-                        let drawer_el: Element<'_, Message> = if reduced || drawer_t >= 0.995 {
-                            raw_drawer
-                        } else {
-                            MotionBox::new(raw_drawer)
-                                .push_width(420.0 * drawer_t, 420.0)
-                                .offset((1.0 - drawer_t) * 16.0, 0.0)
-                                .into()
-                        };
-                        row![
-                            container(center).width(Fill).height(Fill),
-                            container(space::vertical().height(Fill))
-                                .width(Length::Fixed(1.0))
-                                .style(theme::divider_style(p_drawer)),
-                            drawer_el,
-                        ]
-                        .height(Fill)
-                        .into()
-                    }
-                } else {
-                    center
-                };
+                        None
+                    };
 
-                if self.assistant_mode != AssistantViewMode::Full {
-                    let active_tab = self.active_tab();
-                    let ribbon = view_action_bar(ActionBarProps {
-                        palette: p_screen,
-                        can_undo: active_tab.is_some_and(|t| !t.undo_stack.is_empty()),
-                        can_redo: active_tab.is_some_and(|t| !t.redo_stack.is_empty()),
-                        sidebar_open: self.sidebar_open,
-                        lookup_drawer_open: self.lookup_drawer_open,
-                        assistant_active: self.assistant_mode != AssistantViewMode::Off,
-                        find_open: self.find_open,
-                        preview_mode: effective_preview,
-                        preview_loading: self.preview_loading,
-                    })
-                    .map(Message::Translate);
-                    column![
-                        ribbon,
-                        container(space::vertical().height(1))
-                            .width(Fill)
-                            .style(theme::divider_style(p_screen)),
-                        container(workspace_body).width(Fill).height(Fill),
-                    ]
-                    .width(Fill)
-                    .height(Fill)
-                    .into()
-                } else {
-                    workspace_body
-                }
+                view_translate(TranslateViewProps {
+                    palette: p_screen,
+                    app_theme: effective_theme,
+                    sidebar_open: self.sidebar_open && !self.focus_mode,
+                    focus_mode: self.focus_mode,
+                    sidebar_width: self.sidebar_width,
+                    resizing_sidebar: self.resizing_sidebar,
+                    sidebar_divider_hovered: self.sidebar_divider_hovered,
+                    tabs: &self.tabs,
+                    active_tab_id: self.active_tab_id,
+                    hovered_tab_id: self.hovered_tab_id,
+                    dragging_tab_dx: self.dragging_tab.map(|(id, span)| {
+                        let dx = span
+                            .map(|(anchor, cur)| (cur - anchor).clamp(-65.0, 65.0))
+                            .unwrap_or(0.0);
+                        (id, dx)
+                    }),
+                    tab_open_anim: self
+                        .motion
+                        .tab_open_id
+                        .map(|id| (id, self.motion.tab_open.value)),
+                    tab_close_anim: self
+                        .motion
+                        .closing_tab
+                        .as_ref()
+                        .map(|(idx, title, s)| (*idx, title.as_str(), s.value)),
+                    syntax_mode: self.syntax_mode,
+                    word_wrap: self.word_wrap,
+                    editor_font_size: self.editor_font_size,
+                    editor_line_height: self.settings.line_height_scale(),
+                    editor_font_family: self.settings.clean_font_family(),
+                    preview_mode: effective_preview,
+                    assistant_active: self.assistant_mode != AssistantViewMode::Off,
+                    assistant_scanning: self.assistant_scanning,
+                    lookup_drawer_open: self.lookup_drawer_open,
+                    preview_loading: self.preview_loading,
+                    preview_error: self.preview_error.as_deref(),
+                    webview_unavailable: self.webview_unavailable.as_deref(),
+                    fetching_en: self.fetching_en,
+                    available_games: avail_games,
+                    recent_changes: &self.recent_changes,
+                    recent_changes_loading: self.recent_changes_loading,
+                    queue: &self.queue,
+                    queue_index: self.queue_index,
+                    find_open: self.find_open,
+                    find_query: &self.find_query,
+                    replace_query: &self.replace_query,
+                    find_case_sensitive: self.find_case_sensitive,
+                    bot_configured,
+                    bot_user: &self.settings.bot_user,
+                    last_saved_time: &self.last_saved_time,
+                    sidebar_t: self.motion.sidebar.value,
+                    find_bar_t: self.motion.find_bar.value,
+                    editor_tab_fade: self.motion.editor_tab_fade.value,
+                    assistant_mask,
+                    assistant_mask_t: asst_t,
+                    lookup_drawer,
+                    lookup_drawer_t: drawer_t,
+                    reduced,
+                    spinner_angle,
+                    pulse_alpha,
+                    panels_animating,
+                })
+                .map(Message::Translate)
             }
         };
 
@@ -5159,16 +5542,98 @@ impl EtherApp {
                 self.motion.palette,
                 reduced,
                 self.motion.palette_highlight.value,
+                self.screen == Screen::Translate,
+                self.palette_category,
                 &self.palette_query,
                 self.palette_selected,
                 Message::PaletteQueryChanged,
+                Message::PaletteCategoryChanged,
                 Message::PaletteSubmit,
                 Message::RunCommand,
                 Message::ClosePalette,
             )));
         }
 
+        if let Some(pos) = self.editor_context_menu {
+            layers.push(self.view_editor_context_menu(p, pos));
+        }
+
+        layers.push(view_resize_handles());
+
         stack(layers).width(Fill).height(Fill).into()
+    }
+
+    fn view_editor_context_menu<'a>(&self, p: Palette, pos: Point) -> Element<'a, Message> {
+        let menu_w = 246.0_f32;
+        let menu_h = 372.0_f32;
+        let scale = self.ui_scale.max(0.5);
+        let max_x = (self.last_physical_size.width / scale - menu_w - 12.0).max(8.0);
+        let max_y = (self.last_physical_size.height / scale - menu_h - 12.0).max(8.0);
+        let left = pos.x.clamp(8.0, max_x);
+        let top = pos.y.clamp(8.0, max_y);
+
+        let mi = |icon: Icon, label: &'static str, shortcut: &'static str, msg: Message| {
+            button(
+                row![
+                    icon.view(14.0, p.text_secondary),
+                    text(label).size(theme::TEXT_CONTROL).color(p.text_primary),
+                    space::horizontal(),
+                    text(shortcut).size(theme::TEXT_META).color(p.text_muted),
+                ]
+                .spacing(9)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding([6, 12])
+            .on_press(msg)
+            .style(theme::ghost_btn(p, false))
+        };
+        let sep = || {
+            container(space::vertical().height(1))
+                .width(Fill)
+                .padding([3, 8])
+                .style(theme::divider_style(p))
+        };
+
+        let card = container(
+            column![
+                mi(Icon::Undo, "Hoàn tác", "Ctrl+Z", Message::Translate(TranslateMsg::Undo)),
+                mi(Icon::Redo, "Làm lại", "Ctrl+Y", Message::Translate(TranslateMsg::Redo)),
+                sep(),
+                mi(Icon::Scissors, "Cắt", "Ctrl+X", Message::Translate(TranslateMsg::CutSelection)),
+                mi(Icon::Copy, "Sao chép", "Ctrl+C", Message::Translate(TranslateMsg::CopySelection)),
+                mi(Icon::Clipboard, "Dán", "Ctrl+V", Message::Translate(TranslateMsg::PasteClipboard)),
+                mi(Icon::Trash, "Xóa", "Del", Message::Translate(TranslateMsg::DeleteSelection)),
+                sep(),
+                mi(Icon::ExternalLink, "Tạo Wikilink", "Ctrl+K", Message::Translate(TranslateMsg::WrapSelection(WrapKind::Wikilink))),
+                mi(Icon::List, "Tạo liên kết Pipe", "Ctrl+Shift+K", Message::Translate(TranslateMsg::WrapSelection(WrapKind::PipeLink))),
+                mi(Icon::Edit, "In đậm", "Ctrl+B", Message::Translate(TranslateMsg::WrapSelection(WrapKind::Bold))),
+                mi(Icon::Edit, "In nghiêng", "Ctrl+I", Message::Translate(TranslateMsg::WrapSelection(WrapKind::Italic))),
+                sep(),
+                mi(Icon::Check, "Chọn tất cả", "Ctrl+A", Message::Translate(TranslateMsg::SelectAllEditor)),
+                mi(Icon::Search, "Tra cứu TextMap CSDL", "", Message::Translate(TranslateMsg::LookupSelectedInDb)),
+            ]
+            .spacing(1),
+        )
+        .width(Length::Fixed(menu_w))
+        .padding([5, 4])
+        .style(theme::modal_style(p));
+
+        let dismiss = mouse_area(container(space::horizontal()).width(Fill).height(Fill))
+            .on_press(Message::Translate(TranslateMsg::CloseContextMenu))
+            .on_right_press(Message::Translate(TranslateMsg::CloseContextMenu));
+
+        let positioned = container(opaque(card))
+            .padding(iced::Padding {
+                top,
+                right: 0.0,
+                bottom: 0.0,
+                left,
+            })
+            .width(Fill)
+            .height(Fill);
+
+        stack![dismiss, positioned].width(Fill).height(Fill).into()
     }
 
     fn view_toast_pill<'a>(&self, p: Palette, ok: bool, msg: &'a str) -> Element<'a, Message> {
@@ -5431,7 +5896,7 @@ impl EtherApp {
             row![
                 Icon::Search.view(15.0, p.text_secondary),
                 text(sa::CMD_QUICK_TRIGGER).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary),
-                container(text(sa::CMD_SHORTCUT_HINT).font(theme::FONT_MEDIUM).size(12).color(p.text_secondary))
+                container(text("/").font(theme::FONT_MEDIUM).size(12).color(p.text_secondary))
                     .padding([2, 6])
                     .style(theme::pill_badge_style(p.bg_surface, p.border_strong, p.text_secondary)),
             ]
@@ -5953,7 +6418,12 @@ impl EtherApp {
             ("Ctrl + S / Ctrl + N", ssk::DESC_SAVE_NEW),
             ("Ctrl + F / Ctrl + H", ssk::DESC_FIND),
             ("Ctrl + Z / Ctrl + Y", ssk::DESC_UNDO_REDO),
-            ("Ctrl + B", ssk::DESC_SIDEBAR),
+            ("Ctrl + K / Ctrl + Shift + K", "Tạo Wikilink / Liên kết Pipe"),
+            ("Ctrl + B / Ctrl + I", "In đậm / In nghiêng"),
+            ("Ctrl + W / Ctrl + Tab", "Đóng tab / Chuyển tab"),
+            ("Ctrl + \\ (Ctrl + Shift + B)", ssk::DESC_SIDEBAR),
+            ("/ (hoặc Ctrl + /)", "Mở Lệnh nhanh"),
+            ("F2 / Ctrl + Shift + A", "Bật/tắt Mask Trợ lý"),
             ("Ctrl + Shift + P", ssk::DESC_PREVIEW),
             ("Ctrl + Shift + U", ssk::DESC_PUBLISH),
             ("Ctrl + + / - / 0", ssk::DESC_EDITOR_ZOOM),
@@ -6047,6 +6517,22 @@ fn sidebar_resize_listener(
     }
 }
 
+fn tab_drag_listener(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _win: window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            Some(Message::TabDragMove(position.x))
+        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+            Some(Message::TabDragEnd)
+        }
+        _ => None,
+    }
+}
+
 fn wheel_adjust_listener(
     event: iced::Event,
     _status: iced::event::Status,
@@ -6064,6 +6550,106 @@ fn wheel_adjust_listener(
         }
     }
     None
+}
+
+fn view_resize_handles<'a>() -> Element<'a, Message> {
+    use iced::mouse::Interaction;
+    use window::Direction;
+
+    let edge = 5.0;
+    let corner = 8.0;
+
+    let handle = |dir: Direction, cursor: Interaction, w: Length, h: Length| {
+        mouse_area(container(space::horizontal()).width(w).height(h))
+            .interaction(cursor)
+            .on_press(Message::DragResize(dir))
+    };
+
+    let top_row = row![
+        handle(Direction::NorthWest, Interaction::ResizingDiagonallyDown, Length::Fixed(corner), Length::Fixed(edge)),
+        handle(Direction::North, Interaction::ResizingVertically, Fill, Length::Fixed(edge)),
+        handle(Direction::NorthEast, Interaction::ResizingDiagonallyUp, Length::Fixed(corner), Length::Fixed(edge)),
+    ];
+
+    let mid_row = row![
+        handle(Direction::West, Interaction::ResizingHorizontally, Length::Fixed(edge), Fill),
+        space::horizontal().width(Fill).height(Fill),
+        handle(Direction::East, Interaction::ResizingHorizontally, Length::Fixed(edge), Fill),
+    ]
+    .height(Fill);
+
+    let bot_row = row![
+        handle(Direction::SouthWest, Interaction::ResizingDiagonallyUp, Length::Fixed(corner), Length::Fixed(edge)),
+        handle(Direction::South, Interaction::ResizingVertically, Fill, Length::Fixed(edge)),
+        handle(Direction::SouthEast, Interaction::ResizingDiagonallyDown, Length::Fixed(corner), Length::Fixed(edge)),
+    ];
+
+    column![top_row, mid_row, bot_row]
+        .width(Fill)
+        .height(Fill)
+        .into()
+}
+
+fn spawn_file_dialog_task(
+    save_mode: bool,
+    default_name: Option<String>,
+    initial_dir: PathBuf,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            #[cfg(windows)]
+            {
+                tokio::task::spawn_blocking(move || {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    let init_dir = initial_dir.to_string_lossy().replace('\'', "''");
+                    let def_name = default_name.unwrap_or_default().replace('\'', "''");
+                    let script = if save_mode {
+                        format!(
+                            "Add-Type -AssemblyName System.Windows.Forms; \
+                             $d = New-Object System.Windows.Forms.SaveFileDialog; \
+                             $d.Filter = 'Ether Project (*.json)|*.json|All files (*.*)|*.*'; \
+                             $d.InitialDirectory = '{}'; \
+                             $d.FileName = '{}'; \
+                             if ($d.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($d.FileName) }}",
+                            init_dir, def_name
+                        )
+                    } else {
+                        format!(
+                            "Add-Type -AssemblyName System.Windows.Forms; \
+                             $d = New-Object System.Windows.Forms.OpenFileDialog; \
+                             $d.Filter = 'Ether Project / Wiki (*.json;*.txt;*.wiki)|*.json;*.txt;*.wiki|All files (*.*)|*.*'; \
+                             $d.InitialDirectory = '{}'; \
+                             if ($d.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($d.FileName) }}",
+                            init_dir
+                        )
+                    };
+                    let out = std::process::Command::new("powershell")
+                        .args(["-NoProfile", "-STA", "-Command", &script])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output()
+                        .ok()?;
+                    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if path.is_empty() { None } else { Some(path) }
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (save_mode, default_name, initial_dir);
+                None
+            }
+        },
+        move |res| {
+            if save_mode {
+                Message::FileDialogSaveAsResult(res)
+            } else {
+                Message::FileDialogOpenResult(res)
+            }
+        },
+    )
 }
 
 fn open_external_url(url: &str) {

@@ -53,6 +53,7 @@ pub enum LookupMsg {
     BulkGenerateAndCopy,
     BulkPasteAction(text_editor::Action),
     BulkApplyPastedOutput,
+    OpenHomeForDownload,
 }
 
 pub struct LookupDrawerProps<'a> {
@@ -65,6 +66,8 @@ pub struct LookupDrawerProps<'a> {
     pub db_case_sensitive: bool,
     pub db_page: usize,
     pub db_result: &'a PaginatedSearchResult,
+    pub game_db_available: bool,
+    pub available_games: [bool; 3],
     // Flags
     pub flags: &'a [LookupFlag],
     pub active_flag_index: i32,
@@ -114,16 +117,6 @@ pub fn view_lookup_drawer<'a>(props: LookupDrawerProps<'a>) -> Element<'a, Looku
         .width(Fill)
         .height(Length::Fixed(34.0));
 
-    let header = row![
-        tabs,
-        button(Icon::Close.view(15.0, p.text_secondary))
-            .padding(6)
-            .on_press(LookupMsg::CloseDrawer)
-            .style(theme::ghost_btn(p, false)),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-
     let body: Element<'a, LookupMsg> = match props.active_tab {
         LookupTab::Database => view_db_tab(&props),
         LookupTab::Glossary => view_glossary_tab(&props),
@@ -132,7 +125,7 @@ pub fn view_lookup_drawer<'a>(props: LookupDrawerProps<'a>) -> Element<'a, Looku
 
     container(
         column![
-            container(header).padding([10, 12]),
+            container(tabs).padding([10, 12]),
             container(space::vertical().height(1))
                 .width(Fill)
                 .style(theme::divider_style(p)),
@@ -151,13 +144,26 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
     let total_pages = ((props.db_result.total_count.max(0) as usize).div_ceil(20)).max(1);
 
     let gbtn = |id: &'static str, lbl: &'static str| {
-        button(text(lbl).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
-            .padding([5, 9])
-            .on_press(LookupMsg::DbGameFilter(id.to_string()))
-            .style(theme::segmented_tab_btn(
-                p,
-                props.db_game.eq_ignore_ascii_case(id),
-            ))
+        let enabled = match id {
+            "genshin" => props.available_games[0],
+            "hsr" => props.available_games[1],
+            "zzz" => props.available_games[2],
+            _ => props.available_games.iter().any(|&v| v),
+        };
+        let active = props.db_game.eq_ignore_ascii_case(id);
+        button(
+            text(lbl)
+                .font(theme::FONT_MEDIUM)
+                .size(theme::TEXT_META)
+                .color(if enabled {
+                    if active { p.accent } else { p.text_secondary }
+                } else {
+                    p.text_muted
+                }),
+        )
+        .padding([5, 9])
+        .on_press_maybe(enabled.then_some(LookupMsg::DbGameFilter(id.to_string())))
+        .style(theme::segmented_tab_btn(p, active))
     };
 
     let cbtn = |id: &'static str, lbl: &'static str| {
@@ -189,14 +195,28 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
     .spacing(6)
     .align_y(Alignment::Center);
 
-    let filters = column![
-        row![
-            gbtn("all", sc::ALL),
-            gbtn("genshin", sc::GAME_GENSHIN_SHORT),
-            gbtn("hsr", sc::GAME_HSR_SHORT),
-            gbtn("zzz", sc::GAME_ZZZ_SHORT),
-        ]
-        .spacing(4),
+    let mut game_row = row![].spacing(4);
+    let installed_cnt = props.available_games.iter().filter(|&&v| v).count();
+    if installed_cnt > 0 {
+        if installed_cnt > 1 {
+            game_row = game_row.push(gbtn("all", sc::ALL));
+        }
+        if props.available_games[0] {
+            game_row = game_row.push(gbtn("genshin", sc::GAME_GENSHIN_SHORT));
+        }
+        if props.available_games[1] {
+            game_row = game_row.push(gbtn("hsr", sc::GAME_HSR_SHORT));
+        }
+        if props.available_games[2] {
+            game_row = game_row.push(gbtn("zzz", sc::GAME_ZZZ_SHORT));
+        }
+    }
+
+    let mut filters = column![].spacing(5);
+    if installed_cnt > 0 {
+        filters = filters.push(game_row);
+    }
+    filters = filters.push(
         row![
             cbtn("All", sl::COL_ALL),
             cbtn("En", sl::COL_EN),
@@ -204,8 +224,7 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
             cbtn("ID", sl::COL_ID),
         ]
         .spacing(4),
-    ]
-    .spacing(5);
+    );
 
     // Sequential Lookup Flags (1, 2, 3...)
     let fcnt = props.flags.len().to_string();
@@ -404,24 +423,52 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
     ]
     .align_y(Alignment::Center);
 
-    column![
-        search_row,
-        filters,
-        container(space::vertical().height(1))
+    let mut out_col = column![search_row, filters].spacing(8).height(Fill);
+    if !props.game_db_available {
+        out_col = out_col.push(
+            container(
+                row![
+                    Icon::Alert.view(14.0, p.warning),
+                    text("Chưa tải dữ liệu DB cho game này.")
+                        .size(theme::TEXT_META)
+                        .color(p.text_primary)
+                        .width(Fill),
+                    button(text("Tải dữ liệu").font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+                        .padding([3, 9])
+                        .on_press(LookupMsg::OpenHomeForDownload)
+                        .style(theme::subtle_btn(p)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
             .width(Fill)
-            .style(theme::divider_style(p)),
-        flags_col,
-        container(space::vertical().height(1))
-            .width(Fill)
-            .style(theme::divider_style(p)),
-        scrollable(res_list)
-            .height(Fill)
-            .style(theme::thin_scrollable(p)),
-        pager,
-    ]
-    .spacing(8)
-    .height(Fill)
-    .into()
+            .padding([6, 10])
+            .style(move |_| container::Style {
+                background: Some(p.warning_soft.into()),
+                ..Default::default()
+            }),
+        );
+    }
+    out_col
+        .push(
+            container(space::vertical().height(1))
+                .width(Fill)
+                .style(theme::divider_style(p)),
+        )
+        .push(flags_col)
+        .push(
+            container(space::vertical().height(1))
+                .width(Fill)
+                .style(theme::divider_style(p)),
+        )
+        .push(
+            scrollable(res_list)
+                .height(Fill)
+                .direction(theme::thin_v_scroll())
+                .style(theme::thin_scrollable(p)),
+        )
+        .push(pager)
+        .into()
 }
 
 fn view_glossary_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
@@ -551,7 +598,10 @@ fn view_glossary_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg
         cat_row,
         add_form,
         search,
-        scrollable(list).height(Fill).style(theme::thin_scrollable(p)),
+        scrollable(list)
+            .height(Fill)
+            .direction(theme::thin_v_scroll())
+            .style(theme::thin_scrollable(p)),
     ]
     .spacing(9)
     .height(Fill)

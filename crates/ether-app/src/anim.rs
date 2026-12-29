@@ -285,6 +285,9 @@ pub struct MotionState {
     pub assistant_pill: Spring,
     pub lookup_pill: Spring,
     pub editor_tab_fade: Spring,
+    pub tab_open_id: Option<i32>,
+    pub tab_open: Spring,
+    pub closing_tab: Option<(usize, String, Spring)>,
 
     // Translate Panels & Accordions
     pub sidebar: Spring,
@@ -388,6 +391,9 @@ impl MotionState {
             assistant_pill: Spring::new(0.0, SpringConfig::PILL),
             lookup_pill: Spring::new(0.0, SpringConfig::PILL),
             editor_tab_fade: Spring::new(1.0, SpringConfig::REDUCED_FADE),
+            tab_open_id: None,
+            tab_open: Spring::new(1.0, SpringConfig::PANEL),
+            closing_tab: None,
 
             sidebar: Spring::new(if sidebar_open { 1.0 } else { 0.0 }, SpringConfig::PANEL),
             lookup_drawer: Spring::new(0.0, SpringConfig::PANEL),
@@ -583,6 +589,28 @@ impl MotionState {
             .set_target_with(1.0, SpringConfig::REDUCED_FADE);
     }
 
+    pub fn trigger_tab_open(&mut self, id: i32) {
+        self.wake();
+        self.tab_open_id = Some(id);
+        if self.reduced {
+            self.tab_open.snap(1.0);
+        } else {
+            self.tab_open.snap(0.0);
+            self.tab_open.set_target_with(1.0, SpringConfig::PANEL);
+        }
+    }
+
+    pub fn trigger_tab_close(&mut self, idx: usize, title: String) {
+        self.wake();
+        if self.reduced {
+            self.closing_tab = None;
+        } else {
+            let mut s = Spring::new(1.0, SpringConfig::MODAL_OUT);
+            s.set_target_with(0.0, SpringConfig::MODAL_OUT);
+            self.closing_tab = Some((idx, title, s));
+        }
+    }
+
     pub fn trigger_assistant_flash(&mut self, key: impl Into<String>, positive: bool) {
         self.wake();
         self.assistant_flash = Some(FlashPulse::trigger(
@@ -744,6 +772,8 @@ impl MotionState {
             || self.assistant_pill.is_active()
             || self.lookup_pill.is_active()
             || self.editor_tab_fade.is_active()
+            || self.tab_open.is_active()
+            || self.closing_tab.as_ref().is_some_and(|(_, _, s)| s.is_active())
             || self.sidebar.is_active()
             || self.lookup_drawer.is_active()
             || self.assistant_split.is_active()
@@ -837,6 +867,16 @@ impl MotionState {
         self.assistant_pill.step(dt);
         self.lookup_pill.step(dt);
         self.editor_tab_fade.step(dt);
+        self.tab_open.step(dt);
+        if !self.tab_open.is_active() {
+            self.tab_open_id = None;
+        }
+        if let Some((_, _, ref mut s)) = self.closing_tab {
+            s.step(dt);
+            if !s.is_active() && s.value <= 0.01 {
+                self.closing_tab = None;
+            }
+        }
 
         // Panels & Accordions
         let was_panels = self.panels_were_animating;

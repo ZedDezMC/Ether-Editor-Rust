@@ -582,6 +582,31 @@ fn auto_translate_value(
     if wl != trimmed {
         return Some(wl);
     }
+    if trimmed.contains(';') {
+        let parts: Vec<&str> = trimmed.split(';').collect();
+        if parts.len() > 1 {
+            let mut out = Vec::with_capacity(parts.len());
+            let mut any_changed = false;
+            for part in parts {
+                let p_trim = part.trim();
+                if p_trim.is_empty() {
+                    out.push(String::new());
+                    continue;
+                }
+                if let Some(tr) = auto_translate_value(p_trim, game_id, db, glossary, logic) {
+                    if !tr.eq_ignore_ascii_case(p_trim) {
+                        any_changed = true;
+                    }
+                    out.push(tr);
+                } else {
+                    out.push(p_trim.to_string());
+                }
+            }
+            if any_changed {
+                return Some(out.join(";"));
+            }
+        }
+    }
     None
 }
 

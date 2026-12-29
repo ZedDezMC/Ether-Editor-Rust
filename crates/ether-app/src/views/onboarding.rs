@@ -259,6 +259,7 @@ pub fn view_onboarding<'a>(props: OnboardingViewProps<'a>) -> Element<'a, Onboar
                 .style(theme::divider_style(p)),
             scrollable(container(animated_step_body).width(Fill).padding([6, 4]))
                 .height(Fill)
+                .direction(theme::thin_v_scroll())
                 .style(theme::thin_scrollable(p)),
             container(space::vertical().height(1))
                 .width(Fill)

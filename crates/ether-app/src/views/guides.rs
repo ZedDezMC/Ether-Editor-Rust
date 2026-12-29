@@ -218,6 +218,7 @@ fn view_sidebar<'a>(
                 .style(theme::divider_style(p)),
             scrollable(list_col)
                 .height(Fill)
+                .direction(theme::thin_v_scroll())
                 .style(theme::thin_scrollable(p)),
         ]
         .spacing(12)
@@ -384,6 +385,7 @@ fn view_reader<'a>(
         )
         .width(Fill)
         .height(Fill)
+        .direction(theme::thin_v_scroll())
         .style(theme::thin_scrollable(p))
         .into()
     } else {

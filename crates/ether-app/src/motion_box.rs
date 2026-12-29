@@ -404,69 +404,6 @@ pub fn sliding_pill_bar<'a, Message: 'a>(
         .into()
 }
 
-/// Vertical spring-animated selection highlight track for Command Palette rows.
-#[derive(Debug, Clone)]
-struct VerticalHighlightCanvas {
-    row_index: f32,
-    row_height: f32,
-    row_gap: f32,
-    fill: Color,
-    border: Color,
-}
-
-impl<M> canvas::Program<M> for VerticalHighlightCanvas {
-    type State = ();
-
-    fn draw(
-        &self,
-        _state: &Self::State,
-        renderer: &Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let y = self.row_index * (self.row_height + self.row_gap);
-        if y + self.row_height < 0.0 || y > bounds.height || bounds.width <= 4.0 {
-            return vec![frame.into_geometry()];
-        }
-        let rect = Path::rounded_rectangle(
-            Point::new(0.0, y),
-            Size::new(bounds.width, self.row_height),
-            8.0.into(),
-        );
-        frame.fill(&rect, self.fill);
-        frame.stroke(
-            &rect,
-            Stroke::default().with_color(self.border).with_width(1.0),
-        );
-        vec![frame.into_geometry()]
-    }
-}
-
-pub fn vertical_highlight_track<'a, Message: 'a>(
-    p: Palette,
-    row_index: f32,
-    row_height: f32,
-    row_gap: f32,
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let track = canvas::Canvas::new(VerticalHighlightCanvas {
-        row_index,
-        row_height,
-        row_gap,
-        fill: p.bg_active,
-        border: Color {
-            a: (p.accent.a * 0.45).clamp(0.0, 1.0),
-            ..p.accent
-        },
-    })
-    .width(Length::Fill)
-    .height(Length::Fill);
-
-    stack![track, content.into()].into()
-}
-
 /// Lightweight GPU-drawn rotating loading spinner arc (uses `angle` from `MotionState`, or
 /// soft pulsing dot in Reduced Motion mode).
 #[derive(Debug, Clone)]
