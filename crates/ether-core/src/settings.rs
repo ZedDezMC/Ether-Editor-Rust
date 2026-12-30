@@ -46,6 +46,18 @@ pub struct AppSettingsConfig {
     pub bot_user: String,
     #[serde(default)]
     pub bot_password: String,
+    #[serde(default = "default_ai_provider")]
+    pub ai_provider: String,
+    #[serde(default = "default_ai_base_url")]
+    pub ai_base_url: String,
+    #[serde(default = "default_ai_model")]
+    pub ai_model: String,
+    #[serde(default)]
+    pub ai_api_key: String,
+    #[serde(default)]
+    pub ai_direct_overwrite: bool,
+    #[serde(default)]
+    pub ai_system_prompt: String,
     #[serde(default)]
     pub custom_batch_prompt: Option<String>,
     #[serde(default)]
@@ -58,6 +70,9 @@ pub struct AppSettingsConfig {
     pub motion_preference: MotionPreference,
     #[serde(default)]
     pub onboarding_completed: bool,
+    /// `None` = auto-detect weak hardware (≤4 logical CPUs or ≤6GB RAM).
+    #[serde(default)]
+    pub low_spec_mode: Option<bool>,
 }
 
 fn default_ui_scale() -> f32 {
@@ -86,6 +101,15 @@ fn default_auto_save_interval() -> String {
 fn default_true() -> bool {
     true
 }
+fn default_ai_provider() -> String {
+    "gemini".to_string()
+}
+fn default_ai_base_url() -> String {
+    "https://generativelanguage.googleapis.com/v1beta/openai".to_string()
+}
+fn default_ai_model() -> String {
+    "gemini-3.8-flash".to_string()
+}
 
 impl Default for AppSettingsConfig {
     fn default() -> Self {
@@ -101,12 +125,19 @@ impl Default for AppSettingsConfig {
             prompt_save_on_exit_app: false,
             bot_user: String::new(),
             bot_password: String::new(),
+            ai_provider: default_ai_provider(),
+            ai_base_url: default_ai_base_url(),
+            ai_model: default_ai_model(),
+            ai_api_key: String::new(),
+            ai_direct_overwrite: false,
+            ai_system_prompt: String::new(),
             custom_batch_prompt: None,
             scanned_fonts: Vec::new(),
             ui_scale: default_ui_scale(),
             sidebar_width: default_sidebar_width(),
             motion_preference: MotionPreference::default(),
             onboarding_completed: false,
+            low_spec_mode: None,
         }
     }
 }
@@ -124,7 +155,15 @@ impl AppSettingsConfig {
         }
     }
 
+    pub fn effective_low_spec_mode(&self) -> bool {
+        self.low_spec_mode
+            .unwrap_or_else(|| detect_low_spec_hardware().0)
+    }
+
     pub fn prefers_reduced_motion(&self) -> bool {
+        if self.effective_low_spec_mode() {
+            return true;
+        }
         match self.motion_preference {
             MotionPreference::Full => false,
             MotionPreference::Reduced => true,
@@ -174,15 +213,24 @@ impl AppSettingsConfig {
         if let Some(encoded) = cfg.bot_password.strip_prefix(DPAPI_PREFIX) {
             cfg.bot_password = dpapi_decrypt_string(encoded).unwrap_or_default();
         }
+        if let Some(encoded) = cfg.ai_api_key.strip_prefix(DPAPI_PREFIX) {
+            cfg.ai_api_key = dpapi_decrypt_string(encoded).unwrap_or_default();
+        }
         cfg
     }
 
-    /// Atomically saves `app_settings.json`, encrypting non-empty `BotPassword` with Windows DPAPI (`dpapi:...`).
+    /// Atomically saves `app_settings.json`, encrypting non-empty secrets (`BotPassword`, `AiApiKey`) with Windows DPAPI (`dpapi:...`).
     pub fn save_to_dir(&self, base_dir: &Path) -> io::Result<()> {
         let mut on_disk = self.clone();
         if !on_disk.bot_password.is_empty() && !on_disk.bot_password.starts_with(DPAPI_PREFIX) {
             match dpapi_encrypt_string(&on_disk.bot_password) {
                 Ok(enc) => on_disk.bot_password = format!("{DPAPI_PREFIX}{enc}"),
+                Err(err) => return Err(err),
+            }
+        }
+        if !on_disk.ai_api_key.is_empty() && !on_disk.ai_api_key.starts_with(DPAPI_PREFIX) {
+            match dpapi_encrypt_string(&on_disk.ai_api_key) {
+                Ok(enc) => on_disk.ai_api_key = format!("{DPAPI_PREFIX}{enc}"),
                 Err(err) => return Err(err),
             }
         }
@@ -351,6 +399,34 @@ pub fn dpapi_decrypt_string(encoded: &str) -> io::Result<String> {
         text?
     };
     Ok(plain)
+}
+
+#[cfg(windows)]
+pub fn detect_low_spec_hardware() -> (bool, usize, u64) {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let logical_cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    let total_ram_mb = if unsafe { GlobalMemoryStatusEx(&mut mem) } != 0 {
+        mem.ullTotalPhys / (1024 * 1024)
+    } else {
+        0
+    };
+    let is_low = logical_cpus <= 4 || (total_ram_mb > 0 && total_ram_mb <= 6_656);
+    (is_low, logical_cpus, total_ram_mb)
+}
+
+#[cfg(not(windows))]
+pub fn detect_low_spec_hardware() -> (bool, usize, u64) {
+    let logical_cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    (logical_cpus <= 4, logical_cpus, 0)
 }
 
 #[cfg(not(windows))]

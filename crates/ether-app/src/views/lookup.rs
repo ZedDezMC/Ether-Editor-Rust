@@ -21,7 +21,6 @@ pub enum LookupTab {
 #[derive(Debug, Clone)]
 pub enum LookupMsg {
     SwitchTab(LookupTab),
-    CloseDrawer,
     // Tab 1: SQLite DB Lookup + Sequential Lookup Flags
     DbQueryChanged(String),
     DbSearchSubmit,
@@ -51,6 +50,8 @@ pub enum LookupMsg {
     BulkPromptTemplateAction(text_editor::Action),
     BulkResetTemplate,
     BulkGenerateAndCopy,
+    BulkAiRun,
+    BulkAiCancel,
     BulkPasteAction(text_editor::Action),
     BulkApplyPastedOutput,
     OpenHomeForDownload,
@@ -83,6 +84,8 @@ pub struct LookupDrawerProps<'a> {
     pub prose_count: usize,
     pub bulk_prompt_template: &'a text_editor::Content,
     pub bulk_paste_output: &'a text_editor::Content,
+    pub bulk_ai_running: bool,
+    pub bulk_ai_progress: Option<(usize, usize)>,
     // Motion
     pub tab_pill_pos: f32,
     pub flag_pop: f32,
@@ -429,11 +432,11 @@ fn view_db_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
             container(
                 row![
                     Icon::Alert.view(14.0, p.warning),
-                    text("Chưa tải dữ liệu DB cho game này.")
+                    text(sl::BANNER_MISSING_DB)
                         .size(theme::TEXT_META)
                         .color(p.text_primary)
                         .width(Fill),
-                    button(text("Tải dữ liệu").font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+                    button(text(sl::BTN_DOWNLOAD_DATA).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
                         .padding([3, 9])
                         .on_press(LookupMsg::OpenHomeForDownload)
                         .style(theme::subtle_btn(p)),
@@ -611,6 +614,49 @@ fn view_glossary_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg
 fn view_bulk_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
     let p = props.palette;
     let pcnt = props.prose_count.to_string();
+    let ai_action: Element<'a, LookupMsg> = if props.bulk_ai_running {
+        let (cur, total) = props.bulk_ai_progress.unwrap_or((1, 1));
+        let cs = cur.to_string();
+        let ts = total.to_string();
+        row![
+            container(
+                text(strings::fmt(sl::BULK_AI_PROGRESS, &[("cur", &cs), ("total", &ts)]))
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_META)
+                    .color(p.accent),
+            )
+            .width(Fill)
+            .padding([8, 10])
+            .style(theme::pill_badge_style(p.accent_soft, p.accent, p.accent)),
+            button(
+                text(sl::BULK_AI_BTN_CANCEL)
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_META),
+            )
+            .padding([8, 12])
+            .on_press(LookupMsg::BulkAiCancel)
+            .style(theme::danger_btn(p)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        button(
+            row![
+                Icon::Sparkles.view(15.0, p.on_accent()),
+                text(strings::fmt(sl::BULK_AI_BTN_RUN, &[("count", &pcnt)]))
+                    .font(theme::FONT_SEMIBOLD)
+                    .size(theme::TEXT_CONTROL),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .width(Fill)
+        .padding([9, 13])
+        .on_press(LookupMsg::BulkAiRun)
+        .style(theme::primary_btn(p))
+        .into()
+    };
 
     column![
         row![
@@ -628,20 +674,34 @@ fn view_bulk_tab<'a>(props: &LookupDrawerProps<'a>) -> Element<'a, LookupMsg> {
             .padding([8, 10])
             .size(theme::TEXT_META)
             .style(theme::text_editor_style(p)),
+        ai_action,
+        container(
+            row![
+                Icon::Alert.view(13.0, p.warning),
+                text(ether_core::strings::core_ai::ACCURACY_WARNING)
+                    .size(theme::TEXT_META)
+                    .color(p.warning),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 10])
+        .width(Fill)
+        .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning)),
         button(
             row![
-                Icon::Copy.view(15.0, p.on_accent()),
+                Icon::Copy.view(15.0, p.text_primary),
                 text(strings::fmt(sl::BULK_BTN_COPY_PROMPT, &[("count", &pcnt)]))
-                    .font(theme::FONT_SEMIBOLD)
+                    .font(theme::FONT_MEDIUM)
                     .size(theme::TEXT_CONTROL),
             ]
             .spacing(7)
             .align_y(Alignment::Center),
         )
         .width(Fill)
-        .padding([9, 13])
+        .padding([8, 13])
         .on_press(LookupMsg::BulkGenerateAndCopy)
-        .style(theme::primary_btn(p)),
+        .style(theme::subtle_btn(p)),
         container(space::vertical().height(1))
             .width(Fill)
             .style(theme::divider_style(p)),

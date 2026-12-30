@@ -9,6 +9,15 @@
     "keywords": "bot password botpassword fandom dang bai xuat ban publish login quyen dpapi"
   },
   {
+    "id": "ai",
+    "title": "Hướng dẫn cấu hình và sử dụng AI",
+    "category": "Tính năng",
+    "summary": "Kết nối Gemini, OpenAI, DeepSeek, OpenRouter hoặc Ollama để dịch nhanh trong Trợ lý, Bulk Prompt và trình soạn thảo",
+    "updated": "2026-12-30",
+    "file": "ai.md",
+    "keywords": "ai gemini openai deepseek openrouter ollama api key dpapi dich nhanh bulk prompt tro ly"
+  },
+  {
     "id": "troubleshooting",
     "title": "Hỏi đáp lỗi thường gặp",
     "category": "Xử lý lỗi",

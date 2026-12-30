@@ -1,8 +1,8 @@
-﻿; Ether Editor (Rust) — Per-User Windows Installer (Inno Setup 6)
+; Ether Editor (Rust) — Per-User Windows Installer (Inno Setup 6)
 ; Cài đặt vào %LOCALAPPDATA%\EtherEditorRust (không cần quyền Admin, tương thích 100% Auto-Updater).
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
 #endif
 
 #ifndef SourceDir

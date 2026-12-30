@@ -8,6 +8,7 @@ use crate::glossary::GlossaryService;
 use crate::logic::{
     KNOWN_INTERWIKI_CODES, LogicService, extract_interwiki_from_other_languages,
 };
+use crate::paths::{is_filename_token, restore_original_filenames};
 use crate::rules::{
     AssistantRuleService, TemplateTracker, extract_leftover_lines, has_translatable_letters,
     is_dialogue_line,
@@ -24,6 +25,7 @@ pub struct WikilinkEntry {
     pub draft_vi: String,
     pub matched_db: bool,
     pub applied: bool,
+    pub ai_filled: bool,
     pub occurrences: usize,
 }
 
@@ -36,6 +38,7 @@ pub struct InfoboxEntry {
     pub draft_vi: String,
     pub matched_db: bool,
     pub applied: bool,
+    pub ai_filled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +51,7 @@ pub struct TemplateEntry {
     pub draft_vi: String,
     pub matched_db: bool,
     pub applied: bool,
+    pub ai_filled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +66,7 @@ pub struct AutoRuleEntry {
     pub draft_vi: String,
     pub matched_db: bool,
     pub applied: bool,
+    pub ai_filled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +84,7 @@ pub struct RefEntry {
     pub inner_en: String,
     pub draft_vi: String,
     pub applied: bool,
+    pub ai_filled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +95,7 @@ pub struct ProseEntry {
     pub source_text: String,
     pub draft_vi: String,
     pub applied: bool,
+    pub ai_filled: bool,
     /// `(en_term, vi_term)` wikilink pills detected on this line.
     pub pills: Vec<(String, String)>,
 }
@@ -152,6 +159,7 @@ pub fn scan_wikitext(
             source_text: lo.extracted_text,
             draft_vi: saved_draft,
             applied,
+            ai_filled: false,
             pills: Vec::new(),
         });
     }
@@ -205,7 +213,7 @@ fn scan_wikilinks(
             continue;
         }
         let low = target.to_lowercase();
-        if is_skipped_link_prefix(&low) {
+        if is_skipped_link_prefix(&low) || is_filename_token(target) {
             continue;
         }
         let display = caps
@@ -259,6 +267,7 @@ fn scan_wikilinks(
             draft_vi,
             matched_db,
             applied,
+            ai_filled: false,
             occurrences,
         });
     }
@@ -348,7 +357,10 @@ fn scan_structured_lines(
                 if let Some(caps) = rx_param.captures(tr) {
                     let key = caps[1].trim().to_string();
                     let val = caps[2].trim().to_string();
-                    if !rx_skip_ib.is_match(&key) && has_translatable_letters(&val) {
+                    if !rx_skip_ib.is_match(&key)
+                        && !is_filename_token(&val)
+                        && has_translatable_letters(&val)
+                    {
                         let draft_key = format!("{line_num}:{key}");
                         let saved = existing_state
                             .and_then(|s| s.infobox_drafts.get(&draft_key).or_else(|| s.infobox_drafts.get(&key)))
@@ -366,6 +378,7 @@ fn scan_structured_lines(
                             draft_vi: saved.or(auto).unwrap_or_default(),
                             matched_db,
                             applied,
+                            ai_filled: false,
                         });
                     }
                 }
@@ -375,6 +388,9 @@ fn scan_structured_lines(
 
         // Auto Rules check (headers, steps, battle, dialogue, template params)
         if let Some((extracted, rule)) = rules.match_line(raw_line, current_tmpl.as_deref()) {
+            if is_filename_token(&extracted) {
+                continue;
+            }
             let line_key = line_num.to_string();
             let saved = existing_state
                 .and_then(|s| s.auto_drafts.get(&line_key))
@@ -404,6 +420,7 @@ fn scan_structured_lines(
                 draft_vi: saved.or(auto).unwrap_or_default(),
                 matched_db,
                 applied,
+                ai_filled: false,
             });
             continue;
         }
@@ -417,7 +434,10 @@ fn scan_structured_lines(
                 if let Some(caps) = rx_param.captures(tr) {
                     let key = caps[1].trim().to_string();
                     let val = caps[2].trim().to_string();
-                    if !rx_skip_ib.is_match(&key) && has_translatable_letters(&val) {
+                    if !rx_skip_ib.is_match(&key)
+                        && !is_filename_token(&val)
+                        && has_translatable_letters(&val)
+                    {
                         let tkey = format!("{line_num}:{ct}:{key}");
                         let saved = existing_state
                             .and_then(|s| s.template_drafts.get(&tkey))
@@ -434,6 +454,7 @@ fn scan_structured_lines(
                             draft_vi: saved.or(auto).unwrap_or_default(),
                             matched_db,
                             applied,
+                            ai_filled: false,
                         });
                     }
                 }
@@ -452,7 +473,7 @@ fn scan_structured_lines(
             continue;
         }
 
-        if has_translatable_letters(tr) {
+        if !is_filename_token(tr) && has_translatable_letters(tr) {
             let line_key = line_num.to_string();
             let saved = existing_state
                 .and_then(|s| s.prose_drafts.get(&line_key))
@@ -466,6 +487,7 @@ fn scan_structured_lines(
                 source_text: tr.to_string(),
                 draft_vi: saved,
                 applied,
+                ai_filled: false,
                 pills: Vec::new(),
             });
         }
@@ -527,7 +549,7 @@ fn scan_ref_tags(
     for (idx, caps) in rx.captures_iter(wikitext).enumerate() {
         let full = caps[0].to_string();
         let inner = caps[1].trim().to_string();
-        if inner.is_empty() {
+        if inner.is_empty() || is_filename_token(&inner) {
             continue;
         }
         let key = idx.to_string();
@@ -545,6 +567,7 @@ fn scan_ref_tags(
             inner_en: inner,
             draft_vi: saved,
             applied,
+            ai_filled: false,
         });
     }
     out
@@ -558,7 +581,7 @@ fn auto_translate_value(
     logic: &LogicService<'_>,
 ) -> Option<String> {
     let trimmed = val.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || is_filename_token(trimmed) {
         return None;
     }
     if let Some(g) = glossary.lookup_ci(trimmed) {
@@ -626,6 +649,9 @@ pub fn apply_wikilinks(wikitext: &str, entries: &[WikilinkEntry]) -> String {
 
     rx.replace_all(wikitext, |caps: &regex::Captures<'_>| {
         let target = caps[1].trim();
+        if is_skipped_link_prefix(&target.to_lowercase()) || is_filename_token(target) {
+            return caps[0].to_string();
+        }
         let anchor = caps.get(2).map(|m| m.as_str()).unwrap_or("");
         let display = caps.get(3).map(|m| m.as_str());
         if let Some(&vi) = map.get(&target.to_lowercase()) {
@@ -679,7 +705,10 @@ pub fn apply_infobox(wikitext: &str, entries: &[InfoboxEntry]) -> String {
     let map: HashMap<usize, (String, String)> = entries
         .iter()
         .filter(|e| !e.draft_vi.trim().is_empty())
-        .map(|e| (e.line_number, (e.source_val.clone(), e.draft_vi.clone())))
+        .map(|e| {
+            let safe = restore_original_filenames(&e.source_val, &e.draft_vi);
+            (e.line_number, (e.source_val.clone(), safe))
+        })
         .collect();
     apply_line_replacements(wikitext, &map)
 }
@@ -688,7 +717,10 @@ pub fn apply_templates(wikitext: &str, entries: &[TemplateEntry]) -> String {
     let map: HashMap<usize, (String, String)> = entries
         .iter()
         .filter(|e| !e.draft_vi.trim().is_empty())
-        .map(|e| (e.line_number, (e.source_val.clone(), e.draft_vi.clone())))
+        .map(|e| {
+            let safe = restore_original_filenames(&e.source_val, &e.draft_vi);
+            (e.line_number, (e.source_val.clone(), safe))
+        })
         .collect();
     apply_line_replacements(wikitext, &map)
 }
@@ -703,7 +735,8 @@ pub fn apply_auto_rules(wikitext: &str, entries: &[AutoRuleEntry]) -> String {
             } else {
                 e.source_text.clone()
             };
-            (e.line_number, (src, e.draft_vi.clone()))
+            let safe = restore_original_filenames(&src, &e.draft_vi);
+            (e.line_number, (src, safe))
         })
         .collect();
     apply_line_replacements(wikitext, &map)
@@ -713,7 +746,10 @@ pub fn apply_prose(wikitext: &str, entries: &[ProseEntry]) -> String {
     let map: HashMap<usize, (String, String)> = entries
         .iter()
         .filter(|e| !e.draft_vi.trim().is_empty())
-        .map(|e| (e.line_number, (e.source_text.clone(), e.draft_vi.clone())))
+        .map(|e| {
+            let safe = restore_original_filenames(&e.source_text, &e.draft_vi);
+            (e.line_number, (e.source_text.clone(), safe))
+        })
         .collect();
     apply_line_replacements(wikitext, &map)
 }
@@ -725,7 +761,8 @@ pub fn apply_refs(wikitext: &str, entries: &[RefEntry]) -> String {
         if vi.is_empty() {
             continue;
         }
-        let replaced_tag = entry.full_tag.replacen(&entry.inner_en, vi, 1);
+        let safe = restore_original_filenames(&entry.inner_en, vi);
+        let replaced_tag = entry.full_tag.replacen(&entry.inner_en, &safe, 1);
         out = out.replacen(&entry.full_tag, &replaced_tag, 1);
     }
     out

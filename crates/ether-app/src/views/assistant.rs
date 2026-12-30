@@ -26,6 +26,16 @@ pub enum AutoBlock {
     AutoRules,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AssistantAiBlock {
+    Wikilinks,
+    Infobox,
+    Templates,
+    AutoRules,
+    Refs,
+    Prose,
+}
+
 #[derive(Debug, Clone)]
 pub struct DraggingPill {
     pub en: String,
@@ -36,10 +46,7 @@ pub struct DraggingPill {
 #[derive(Debug, Clone)]
 pub enum AssistantMsg {
     SwitchTab(AssistantTab),
-    CloseMask,
     AutoLookupAll,
-    Rescan,
-    ToggleDrawer,
     ToggleBlock(AutoBlock),
     ToggleHideMatched(AutoBlock),
     ToggleRefsSection,
@@ -78,6 +85,10 @@ pub enum AssistantMsg {
     QuickInsertPill { prose_idx: usize, en: String, vi: String },
     CancelDragPill,
     AdjustDragWordCount(isize),
+    // AI quick-translate for "Cần nhập tay" / empty draft items
+    AiTranslateBlock(AssistantAiBlock),
+    AiTranslateRow(AssistantAiBlock, usize),
+    AiCancel,
     // Lookup bridge
     #[allow(dead_code)]
     LookupTerm(String),
@@ -106,6 +117,7 @@ pub struct AssistantViewProps<'a> {
     pub new_iw_lang: &'a str,
     pub new_iw_title: &'a str,
     pub dragging_pill: Option<&'a DraggingPill>,
+    pub ai_running: Option<(AssistantAiBlock, usize, usize)>,
     // Motion
     pub tab_pill_pos: f32,
     pub acc_wikilinks: f32,
@@ -189,9 +201,9 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
 
     if props.active_tab == AssistantTab::Auto {
         let lookup_label = if props.auto_lookup_loading {
-            "Đang tra..."
+            sas::BTN_AUTO_LOOKUP_LOADING
         } else {
-            "Tra cứu DB"
+            sas::BTN_AUTO_LOOKUP
         };
         header = header.push(
             button(
@@ -256,11 +268,11 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
             container(
                 row![
                     Icon::Alert.view(15.0, p.warning),
-                    text("Game đang chọn chưa tải dữ liệu TextMap — các mục tự khớp từ DB sẽ tạm trống.")
+                    text(sas::BANNER_MISSING_DB)
                         .size(theme::TEXT_META)
                         .color(p.text_primary)
                         .width(Fill),
-                    button(text("Tải dữ liệu").font(theme::FONT_MEDIUM).size(theme::TEXT_META))
+                    button(text(sas::BTN_DOWNLOAD_DATA).font(theme::FONT_MEDIUM).size(theme::TEXT_META))
                         .padding([4, 10])
                         .on_press(AssistantMsg::OpenHomeForDownload)
                         .style(theme::subtle_btn(p)),
@@ -290,7 +302,7 @@ pub fn view_assistant<'a>(props: AssistantViewProps<'a>) -> Element<'a, Assistan
                 container(
                     row![
                         Icon::Refresh.view(16.0, p.accent),
-                        text("Đang quét & đếm số lượng...")
+                        text(sas::SCANNING_OVERLAY)
                             .font(theme::FONT_MEDIUM)
                             .size(theme::TEXT_BODY)
                             .color(p.text_primary),
@@ -331,7 +343,22 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
     let p = props.palette;
     let scan = props.scan;
 
-    let mut col = column![].spacing(14);
+    let mut col = column![
+        container(
+            row![
+                Icon::Alert.view(13.0, p.warning),
+                text(ether_core::strings::core_ai::ACCURACY_WARNING)
+                    .size(theme::TEXT_META)
+                    .color(p.warning),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 11])
+        .width(Fill)
+        .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning)),
+    ]
+    .spacing(14);
 
     let fmt_blk = |tpl: &str, total: usize, manual: usize, matched: usize| {
         let t = total.to_string();
@@ -370,6 +397,7 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
             p.with_alpha(props.acc_wikilinks.clamp(0.0, 1.0)),
             scan,
             props.hide_matched_wikilinks,
+            props.ai_running,
         ),
     ));
 
@@ -393,6 +421,7 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
             p.with_alpha(props.acc_infobox.clamp(0.0, 1.0)),
             scan,
             props.hide_matched_infobox,
+            props.ai_running,
         ),
     ));
 
@@ -416,6 +445,7 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
             p.with_alpha(props.acc_templates.clamp(0.0, 1.0)),
             scan,
             props.hide_matched_templates,
+            props.ai_running,
         ),
     ));
 
@@ -435,7 +465,11 @@ fn view_auto_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg
         AssistantMsg::ToggleBlock(AutoBlock::AutoRules),
         AssistantMsg::ApplyAutoRules,
         props.has_backup_auto.then_some(AssistantMsg::RevertAutoRules),
-        view_auto_rules_content(p.with_alpha(props.acc_auto_rules.clamp(0.0, 1.0)), scan),
+        view_auto_rules_content(
+            p.with_alpha(props.acc_auto_rules.clamp(0.0, 1.0)),
+            scan,
+            props.ai_running,
+        ),
     ));
 
     col.into()
@@ -558,6 +592,104 @@ fn underline_input<'a>(
     .into()
 }
 
+fn ai_badge<'a>(p: Palette) -> Element<'a, AssistantMsg> {
+    container(
+        text(sas::AI_BADGE)
+            .font(theme::FONT_SEMIBOLD)
+            .size(10)
+            .color(p.accent),
+    )
+    .padding([1, 5])
+    .style(theme::pill_badge_style(p.accent_soft, p.accent, p.accent))
+    .into()
+}
+
+fn ai_block_controls<'a>(
+    p: Palette,
+    block: AssistantAiBlock,
+    empty_count: usize,
+    ai_running: Option<(AssistantAiBlock, usize, usize)>,
+) -> Element<'a, AssistantMsg> {
+    match ai_running {
+        Some((cur_blk, cur_chunk, total_chunks)) if cur_blk == block => {
+            let label = if total_chunks > 0 {
+                let cs = cur_chunk.to_string();
+                let ts = total_chunks.to_string();
+                strings::fmt(sas::AI_PROGRESS, &[("cur", &cs), ("total", &ts)])
+            } else {
+                sas::AI_BADGE.to_string()
+            };
+            row![
+                container(
+                    text(label)
+                        .font(theme::FONT_MEDIUM)
+                        .size(theme::TEXT_META)
+                        .color(p.accent),
+                )
+                .padding([3, 8])
+                .style(theme::pill_badge_style(p.accent_soft, p.accent, p.accent)),
+                button(
+                    text(sas::AI_BTN_CANCEL)
+                        .font(theme::FONT_MEDIUM)
+                        .size(theme::TEXT_META),
+                )
+                .padding([3, 8])
+                .on_press(AssistantMsg::AiCancel)
+                .style(theme::danger_btn(p)),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .into()
+        }
+        other => {
+            let cnt_s = empty_count.to_string();
+            let enabled = other.is_none() && empty_count > 0;
+            button(
+                row![
+                    Icon::Sparkles.view(12.0, if enabled { p.accent } else { p.text_muted }),
+                    text(strings::fmt(sas::AI_BTN_BLOCK, &[("count", &cnt_s)]))
+                        .font(theme::FONT_MEDIUM)
+                        .size(theme::TEXT_META)
+                        .color(if enabled { p.accent } else { p.text_muted }),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            )
+            .padding([3, 8])
+            .on_press_maybe(enabled.then_some(AssistantMsg::AiTranslateBlock(block)))
+            .style(theme::subtle_btn(p))
+            .into()
+        }
+    }
+}
+
+fn ai_row_btn<'a>(
+    p: Palette,
+    block: AssistantAiBlock,
+    idx: usize,
+    can_run: bool,
+    ai_filled: bool,
+) -> Element<'a, AssistantMsg> {
+    let btn = button(Icon::Sparkles.view(13.0, if can_run { p.accent } else { p.text_muted }))
+        .padding([3, 5])
+        .on_press_maybe(can_run.then_some(AssistantMsg::AiTranslateRow(block, idx)))
+        .style(theme::ghost_btn(p, false));
+    let btn_tip = theme::with_tooltip(
+        btn,
+        sas::AI_BTN_ROW_TOOLTIP,
+        iced::widget::tooltip::Position::Top,
+        p,
+    );
+    if ai_filled {
+        row![ai_badge(p), btn_tip]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into()
+    } else {
+        btn_tip
+    }
+}
+
 fn group_header<'a>(
     p: Palette,
     title: &str,
@@ -565,6 +697,7 @@ fn group_header<'a>(
     is_manual: bool,
     hidden: bool,
     blk: AutoBlock,
+    ai_ctrl: Option<Element<'a, AssistantMsg>>,
 ) -> Element<'a, AssistantMsg> {
     let mut r = row![
         text(format!("{title} ({count})"))
@@ -573,12 +706,17 @@ fn group_header<'a>(
             .color(if is_manual { p.warning } else { p.success }),
         space::horizontal(),
     ]
+    .spacing(6)
     .align_y(Alignment::Center);
+
+    if let Some(ctrl) = ai_ctrl {
+        r = r.push(ctrl);
+    }
 
     if !is_manual {
         r = r.push(
             button(
-                text(if hidden { "[Hiện]" } else { "[Ẩn]" })
+                text(if hidden { sas::TOGGLE_SHOW_MATCHED } else { sas::TOGGLE_HIDE_MATCHED })
                     .size(theme::TEXT_META)
                     .color(p.text_muted),
             )
@@ -606,6 +744,7 @@ fn view_wikilinks_content<'a>(
     p: Palette,
     scan: &'a AssistantScan,
     hide_matched: bool,
+    ai_running: Option<(AssistantAiBlock, usize, usize)>,
 ) -> Element<'a, AssistantMsg> {
     if scan.wikilinks.is_empty() {
         return text(sas::EMPTY_WIKILINKS)
@@ -628,6 +767,10 @@ fn view_wikilinks_content<'a>(
         if items.is_empty() {
             continue;
         }
+        let ai_ctrl = is_manual.then(|| {
+            let empty_cnt = items.iter().filter(|(_, w)| w.draft_vi.trim().is_empty()).count();
+            ai_block_controls(p, AssistantAiBlock::Wikilinks, empty_cnt, ai_running)
+        });
         col = col.push(group_header(
             p,
             group_title,
@@ -635,13 +778,14 @@ fn view_wikilinks_content<'a>(
             is_manual,
             hide_matched,
             AutoBlock::Wikilinks,
+            ai_ctrl,
         ));
         if !is_manual && hide_matched {
             continue;
         }
         col = col.push(
             row![
-                text("Số lần").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
+                text(sas::COL_OCCURRENCES).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
                 text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
                 text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
             ]
@@ -655,6 +799,22 @@ fn view_wikilinks_content<'a>(
             } else {
                 p.warning
             };
+            let mut input_row = row![
+                container(underline_input(
+                    p,
+                    format!("asst_wl_{idx}"),
+                    sas::PLACEHOLDER_WIKILINK_VI,
+                    &w.draft_vi,
+                    move |v| AssistantMsg::WikilinkDraftChanged(idx, v),
+                ))
+                .width(Fill),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center);
+            if is_manual {
+                let can_run = ai_running.is_none() && w.draft_vi.trim().is_empty();
+                input_row = input_row.push(ai_row_btn(p, AssistantAiBlock::Wikilinks, idx, can_run, w.ai_filled));
+            }
             col = col.push(
                 row![
                     container(line_badge(p, format!("×{}", w.occurrences), status_col))
@@ -664,14 +824,7 @@ fn view_wikilinks_content<'a>(
                         .size(theme::TEXT_CONTROL)
                         .color(p.text_primary)
                         .width(FillPortion(4)),
-                    container(underline_input(
-                        p,
-                        format!("asst_wl_{idx}"),
-                        sas::PLACEHOLDER_WIKILINK_VI,
-                        &w.draft_vi,
-                        move |v| AssistantMsg::WikilinkDraftChanged(idx, v),
-                    ))
-                    .width(FillPortion(5)),
+                    container(input_row).width(FillPortion(5)),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -685,6 +838,7 @@ fn view_infobox_content<'a>(
     p: Palette,
     scan: &'a AssistantScan,
     hide_matched: bool,
+    ai_running: Option<(AssistantAiBlock, usize, usize)>,
 ) -> Element<'a, AssistantMsg> {
     if scan.infobox.is_empty() {
         return text(sas::EMPTY_INFOBOX)
@@ -706,6 +860,10 @@ fn view_infobox_content<'a>(
         if items.is_empty() {
             continue;
         }
+        let ai_ctrl = is_manual.then(|| {
+            let empty_cnt = items.iter().filter(|(_, ib)| ib.draft_vi.trim().is_empty()).count();
+            ai_block_controls(p, AssistantAiBlock::Infobox, empty_cnt, ai_running)
+        });
         col = col.push(group_header(
             p,
             group_title,
@@ -713,6 +871,7 @@ fn view_infobox_content<'a>(
             is_manual,
             hide_matched,
             AutoBlock::Infobox,
+            ai_ctrl,
         ));
         if !is_manual && hide_matched {
             continue;
@@ -720,7 +879,7 @@ fn view_infobox_content<'a>(
         col = col.push(
             row![
                 text(sas::COL_LINE).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
-                text("Biến").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
+                text(sas::COL_VAR).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
                 text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
                 text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
             ]
@@ -728,6 +887,22 @@ fn view_infobox_content<'a>(
         );
         for (idx, ib) in items {
             let badge_col = if ib.applied { p.success } else { p.accent };
+            let mut input_row = row![
+                container(underline_input(
+                    p,
+                    format!("asst_ib_{idx}"),
+                    sas::PLACEHOLDER_DRAFT_VI,
+                    &ib.draft_vi,
+                    move |v| AssistantMsg::InfoboxDraftChanged(idx, v),
+                ))
+                .width(Fill),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center);
+            if is_manual {
+                let can_run = ai_running.is_none() && ib.draft_vi.trim().is_empty();
+                input_row = input_row.push(ai_row_btn(p, AssistantAiBlock::Infobox, idx, can_run, ib.ai_filled));
+            }
             col = col.push(
                 row![
                     container(line_badge(p, format!("#{}", ib.line_number), badge_col))
@@ -741,14 +916,7 @@ fn view_infobox_content<'a>(
                         .size(theme::TEXT_CONTROL)
                         .color(p.text_primary)
                         .width(FillPortion(4)),
-                    container(underline_input(
-                        p,
-                        format!("asst_ib_{idx}"),
-                        sas::PLACEHOLDER_DRAFT_VI,
-                        &ib.draft_vi,
-                        move |v| AssistantMsg::InfoboxDraftChanged(idx, v),
-                    ))
-                    .width(FillPortion(5)),
+                    container(input_row).width(FillPortion(5)),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -763,6 +931,7 @@ fn view_templates_table<'a>(
     p: Palette,
     scan: &'a AssistantScan,
     hide_matched: bool,
+    ai_running: Option<(AssistantAiBlock, usize, usize)>,
 ) -> Element<'a, AssistantMsg> {
     if scan.templates.is_empty() {
         return text(sas::EMPTY_TEMPLATES)
@@ -785,6 +954,10 @@ fn view_templates_table<'a>(
         if items.is_empty() {
             continue;
         }
+        let ai_ctrl = is_manual.then(|| {
+            let empty_cnt = items.iter().filter(|(_, t)| t.draft_vi.trim().is_empty()).count();
+            ai_block_controls(p, AssistantAiBlock::Templates, empty_cnt, ai_running)
+        });
         col = col.push(group_header(
             p,
             group_title,
@@ -792,6 +965,7 @@ fn view_templates_table<'a>(
             is_manual,
             hide_matched,
             AutoBlock::Templates,
+            ai_ctrl,
         ));
         if !is_manual && hide_matched {
             continue;
@@ -824,7 +998,7 @@ fn view_templates_table<'a>(
             col = col.push(
                 row![
                     text(sas::COL_LINE).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
-                    text("Biến").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
+                    text(sas::COL_VAR).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
                     text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
                     text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
                 ]
@@ -832,6 +1006,22 @@ fn view_templates_table<'a>(
             );
             for (idx, t) in tpl_items {
                 let badge_col = if t.applied { p.success } else { p.accent };
+                let mut input_row = row![
+                    container(underline_input(
+                        p,
+                        format!("asst_tpl_{idx}"),
+                        sas::PLACEHOLDER_TEMPLATE_VI,
+                        &t.draft_vi,
+                        move |v| AssistantMsg::TemplateDraftChanged(idx, v),
+                    ))
+                    .width(Fill),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center);
+                if is_manual {
+                    let can_run = ai_running.is_none() && t.draft_vi.trim().is_empty();
+                    input_row = input_row.push(ai_row_btn(p, AssistantAiBlock::Templates, idx, can_run, t.ai_filled));
+                }
                 col = col.push(
                     row![
                         container(line_badge(p, format!("#{}", t.line_number), badge_col))
@@ -845,14 +1035,7 @@ fn view_templates_table<'a>(
                             .size(theme::TEXT_CONTROL)
                             .color(p.text_primary)
                             .width(FillPortion(4)),
-                        container(underline_input(
-                            p,
-                            format!("asst_tpl_{idx}"),
-                            sas::PLACEHOLDER_TEMPLATE_VI,
-                            &t.draft_vi,
-                            move |v| AssistantMsg::TemplateDraftChanged(idx, v),
-                        ))
-                        .width(FillPortion(5)),
+                        container(input_row).width(FillPortion(5)),
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
@@ -863,17 +1046,31 @@ fn view_templates_table<'a>(
     col.into()
 }
 
-fn view_auto_rules_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'a, AssistantMsg> {
+fn view_auto_rules_content<'a>(
+    p: Palette,
+    scan: &'a AssistantScan,
+    ai_running: Option<(AssistantAiBlock, usize, usize)>,
+) -> Element<'a, AssistantMsg> {
     if scan.auto_rules.is_empty() {
         return text(sas::EMPTY_AUTO_RULES)
             .size(theme::TEXT_CONTROL)
             .color(p.text_secondary)
             .into();
     }
+    let empty_cnt = scan
+        .auto_rules
+        .iter()
+        .filter(|a| !a.matched_db && a.draft_vi.trim().is_empty())
+        .count();
     let mut col = column![
         row![
+            space::horizontal(),
+            ai_block_controls(p, AssistantAiBlock::AutoRules, empty_cnt, ai_running),
+        ]
+        .align_y(Alignment::Center),
+        row![
             text(sas::COL_LINE).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(48.0)),
-            text("Loại").size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
+            text(sas::COL_TYPE).size(theme::TEXT_META).color(p.text_muted).width(Length::Fixed(125.0)),
             text(sas::COL_SOURCE_EN).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(4)),
             text(sas::COL_TARGET_VI).size(theme::TEXT_META).color(p.text_muted).width(FillPortion(5)),
         ]
@@ -883,6 +1080,22 @@ fn view_auto_rules_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'
     for (idx, ar) in scan.auto_rules.iter().enumerate() {
         let bcol = parse_hex_color(&ar.badge_color, p.accent);
         let badge_col = if ar.applied { p.success } else { p.accent };
+        let can_run = ai_running.is_none() && !ar.matched_db && ar.draft_vi.trim().is_empty();
+        let mut input_row = row![
+            container(underline_input(
+                p,
+                format!("asst_ar_{idx}"),
+                sas::PLACEHOLDER_AUTO_VI,
+                &ar.draft_vi,
+                move |v| AssistantMsg::AutoRuleDraftChanged(idx, v),
+            ))
+            .width(Fill),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        if !ar.matched_db {
+            input_row = input_row.push(ai_row_btn(p, AssistantAiBlock::AutoRules, idx, can_run, ar.ai_filled));
+        }
         col = col.push(
             row![
                 container(line_badge(p, format!("#{}", ar.line_number), badge_col))
@@ -902,14 +1115,7 @@ fn view_auto_rules_content<'a>(p: Palette, scan: &'a AssistantScan) -> Element<'
                     .size(theme::TEXT_CONTROL)
                     .color(p.text_primary)
                     .width(FillPortion(4)),
-                container(underline_input(
-                    p,
-                    format!("asst_ar_{idx}"),
-                    sas::PLACEHOLDER_AUTO_VI,
-                    &ar.draft_vi,
-                    move |v| AssistantMsg::AutoRuleDraftChanged(idx, v),
-                ))
-                .width(FillPortion(5)),
+                container(input_row).width(FillPortion(5)),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -1013,7 +1219,22 @@ fn view_interwiki_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, Assista
 
 fn view_prose_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMsg> {
     let p = props.palette;
-    let mut col = column![].spacing(14);
+    let mut col = column![
+        container(
+            row![
+                Icon::Alert.view(13.0, p.warning),
+                text(ether_core::strings::core_ai::ACCURACY_WARNING)
+                    .size(theme::TEXT_META)
+                    .color(p.warning),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 11])
+        .width(Fill)
+        .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning)),
+    ]
+    .spacing(14);
 
     // Floating active drag banner (pure-Iced drag-drop + mouse-wheel 1..=15 words)
     if let Some(drag) = props.dragging_pill {
@@ -1021,7 +1242,7 @@ fn view_prose_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMs
         col = col.push(
             container(
                 row![
-                    Icon::Sparkles.view(16.0, p.accent),
+                    Icon::Flag.view(15.0, p.accent),
                     text(strings::fmt(
                         sas::DRAG_PILL_BANNER,
                         &[("vi", &drag.vi), ("count", &wc)],
@@ -1057,18 +1278,33 @@ fn view_prose_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMs
 
     // 1. <ref> tags card section
     if !props.scan.refs.is_empty() {
-        let mut ref_list = column![].spacing(8);
+        let ref_empty_cnt = props.scan.refs.iter().filter(|r| r.draft_vi.trim().is_empty()).count();
+        let mut ref_list = column![
+            row![
+                space::horizontal(),
+                ai_block_controls(p, AssistantAiBlock::Refs, ref_empty_cnt, props.ai_running),
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8);
         for (idx, r) in props.scan.refs.iter().enumerate() {
+            let can_run = props.ai_running.is_none() && r.draft_vi.trim().is_empty();
             ref_list = ref_list.push(
                 column![
                     text(format!("<ref #{}> {}", r.index + 1, r.inner_en))
                         .size(theme::TEXT_CONTROL)
                         .color(p.text_secondary),
-                    text_input(sas::REFS_PLACEHOLDER, &r.draft_vi)
-                        .on_input(move |v| AssistantMsg::RefDraftChanged(idx, v))
-                        .padding([7, 11])
-                        .size(theme::TEXT_CONTROL)
-                        .style(theme::input_style(p)),
+                    row![
+                        text_input(sas::REFS_PLACEHOLDER, &r.draft_vi)
+                            .on_input(move |v| AssistantMsg::RefDraftChanged(idx, v))
+                            .padding([7, 11])
+                            .size(theme::TEXT_CONTROL)
+                            .style(theme::input_style(p))
+                            .width(Fill),
+                        ai_row_btn(p, AssistantAiBlock::Refs, idx, can_run, r.ai_filled),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
                 ]
                 .spacing(5),
             );
@@ -1096,12 +1332,14 @@ fn view_prose_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMs
 
     // 2. Prose & Leftover Header
     let pcnt = props.scan.prose.len().to_string();
+    let prose_empty_cnt = props.scan.prose.iter().filter(|p| p.draft_vi.trim().is_empty()).count();
     let mut prose_hdr = row![
         text(strings::fmt(sas::PROSE_HEADER, &[("count", &pcnt)]))
             .font(theme::FONT_SEMIBOLD)
             .size(theme::TEXT_SECTION_TITLE)
             .color(p.text_primary),
         space::horizontal(),
+        ai_block_controls(p, AssistantAiBlock::Prose, prose_empty_cnt, props.ai_running),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -1145,6 +1383,13 @@ fn view_prose_tab<'a>(props: &AssistantViewProps<'a>) -> Element<'a, AssistantMs
                         .padding([3, 8])
                         .style(theme::pill_badge_style(p.bg_elevated, p.border, p.text_secondary)),
                     space::horizontal(),
+                    ai_row_btn(
+                        p,
+                        AssistantAiBlock::Prose,
+                        idx,
+                        props.ai_running.is_none() && item.draft_vi.trim().is_empty(),
+                        item.ai_filled,
+                    ),
                     button(
                         row![Icon::Flag.view(13.0, p.warning), text(sas::PROSE_BTN_PIN_FLAG).font(theme::FONT_MEDIUM).size(theme::TEXT_META)]
                             .spacing(5)

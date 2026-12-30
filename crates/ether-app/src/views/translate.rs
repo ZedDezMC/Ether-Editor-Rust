@@ -7,8 +7,9 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, FillPortion, Length, Point, Rectangle, Renderer, Theme};
 
 use ether_core::fandom_api::{WikiPageCheckResult, WikiRecentChangeItem};
+use ether_core::lint::{LintReport, LintSeverity};
 use ether_core::session::{AssistantState, TabSessionItem};
-use ether_core::strings::{self, app as sa, common as sc, translate as st};
+use ether_core::strings::{self, app as sa, common as sc, tooltips as stip, translate as st};
 use ether_core::theme::AppTheme;
 use ether_core::wikitext::SyntaxMode;
 
@@ -53,6 +54,28 @@ pub struct EditorTab {
     pub last_parsed_wikitext: String,
     pub last_parsed_game: String,
     pub assistant_state: Option<AssistantState>,
+    // Cached editor metadata so `view()` never clones `content.text()` per frame.
+    pub cached_byte_len: usize,
+    pub cached_char_count: usize,
+    pub cached_line_count: usize,
+    pub cached_gutter_nums: String,
+    pub cached_find_query: String,
+    pub cached_find_case: bool,
+    pub cached_find_count: usize,
+    pub last_undo_at: Option<std::time::Instant>,
+}
+
+fn build_gutter_nums(lines: usize) -> String {
+    let lines = lines.max(1);
+    let mut nums = String::with_capacity(lines * 5);
+    for n in 1..=lines {
+        use std::fmt::Write as _;
+        if n > 1 {
+            nums.push('\n');
+        }
+        let _ = write!(&mut nums, "{n:>4}");
+    }
+    nums
 }
 
 impl EditorTab {
@@ -74,6 +97,14 @@ impl EditorTab {
             last_parsed_wikitext: String::new(),
             last_parsed_game: String::new(),
             assistant_state: None,
+            cached_byte_len: 0,
+            cached_char_count: 0,
+            cached_line_count: 1,
+            cached_gutter_nums: build_gutter_nums(1),
+            cached_find_query: String::new(),
+            cached_find_case: false,
+            cached_find_count: 0,
+            last_undo_at: None,
         }
     }
 
@@ -85,6 +116,8 @@ impl EditorTab {
             .clone()
             .filter(|g| !g.is_empty())
             .unwrap_or_else(|| fallback_game.to_string());
+        let content = text_editor::Content::with_text(&body);
+        let line_count = content.line_count().max(1);
         Self {
             id: item.id.max(1),
             title: item
@@ -99,7 +132,7 @@ impl EditorTab {
             game,
             file_path: item.file_path.filter(|p| !p.trim().is_empty()),
             source_content: src,
-            content: text_editor::Content::with_text(&body),
+            content,
             dirty: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -107,7 +140,90 @@ impl EditorTab {
             last_parsed_wikitext: item.last_parsed_wikitext.unwrap_or_default(),
             last_parsed_game: item.last_parsed_game.unwrap_or_default(),
             assistant_state: item.assistant_state,
+            cached_byte_len: body.len(),
+            cached_char_count: body.chars().count(),
+            cached_line_count: line_count,
+            cached_gutter_nums: build_gutter_nums(line_count),
+            cached_find_query: String::new(),
+            cached_find_case: false,
+            cached_find_count: 0,
+            last_undo_at: None,
         }
+    }
+
+    pub fn refresh_text_caches(&mut self, find_query: Option<&str>, find_case: bool) {
+        let lines = self.content.line_count().max(1);
+        if lines != self.cached_line_count {
+            self.cached_line_count = lines;
+            self.cached_gutter_nums = build_gutter_nums(lines);
+        }
+        let body = self.content.text();
+        self.cached_byte_len = body.len();
+        self.cached_char_count = body.chars().count();
+        if let Some(q) = find_query {
+            self.cached_find_query = q.to_string();
+            self.cached_find_case = find_case;
+            self.cached_find_count = count_matches(&body, q, find_case);
+        } else if !self.cached_find_query.is_empty() {
+            self.cached_find_count = count_matches(&body, &self.cached_find_query, self.cached_find_case);
+        }
+    }
+
+    pub fn refresh_find_cache(&mut self, query: &str, case_sensitive: bool) {
+        if self.cached_find_query == query && self.cached_find_case == case_sensitive {
+            return;
+        }
+        self.cached_find_query = query.to_string();
+        self.cached_find_case = case_sensitive;
+        if query.is_empty() {
+            self.cached_find_count = 0;
+        } else {
+            let body = self.content.text();
+            self.cached_byte_len = body.len();
+            self.cached_char_count = body.chars().count();
+            self.cached_find_count = count_matches(&body, query, case_sensitive);
+        }
+    }
+
+    pub fn set_text_and_refresh(&mut self, text: &str) {
+        self.content = text_editor::Content::with_text(text);
+        self.cached_byte_len = text.len();
+        self.cached_char_count = text.chars().count();
+        let lines = self.content.line_count().max(1);
+        if lines != self.cached_line_count {
+            self.cached_line_count = lines;
+            self.cached_gutter_nums = build_gutter_nums(lines);
+        }
+        if !self.cached_find_query.is_empty() {
+            self.cached_find_count = count_matches(text, &self.cached_find_query, self.cached_find_case);
+        }
+    }
+
+    pub fn maybe_push_undo_snapshot(&mut self, force: bool, max_snapshots: usize) {
+        let now = std::time::Instant::now();
+        let should_push = force
+            || self.undo_stack.is_empty()
+            || self
+                .last_undo_at
+                .is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_millis(800));
+        if !should_push {
+            return;
+        }
+        let prev = self.content.text();
+        self.push_undo_snapshot_with_limit(prev, max_snapshots);
+        self.last_undo_at = Some(now);
+    }
+
+    pub fn push_undo_snapshot_with_limit(&mut self, previous_text: String, max_snapshots: usize) {
+        if self.undo_stack.last().is_some_and(|s| s == &previous_text) {
+            return;
+        }
+        self.undo_stack.push(previous_text);
+        let cap = max_snapshots.max(10);
+        while self.undo_stack.len() > cap {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
     }
 
     pub fn to_session(&self, is_active: bool) -> TabSessionItem {
@@ -129,14 +245,7 @@ impl EditorTab {
     }
 
     pub fn push_undo_snapshot(&mut self, previous_text: String) {
-        if self.undo_stack.last().is_some_and(|s| s == &previous_text) {
-            return;
-        }
-        self.undo_stack.push(previous_text);
-        if self.undo_stack.len() > 80 {
-            self.undo_stack.remove(0);
-        }
-        self.redo_stack.clear();
+        self.push_undo_snapshot_with_limit(previous_text, 60);
     }
 
     pub fn undo(&mut self) -> bool {
@@ -145,7 +254,8 @@ impl EditorTab {
         };
         let cur = self.content.text();
         self.redo_stack.push(cur);
-        self.content = text_editor::Content::with_text(&prev);
+        self.set_text_and_refresh(&prev);
+        self.last_undo_at = None;
         self.dirty = true;
         true
     }
@@ -156,7 +266,8 @@ impl EditorTab {
         };
         let cur = self.content.text();
         self.undo_stack.push(cur);
-        self.content = text_editor::Content::with_text(&next);
+        self.set_text_and_refresh(&next);
+        self.last_undo_at = None;
         self.dirty = true;
         true
     }
@@ -173,10 +284,12 @@ pub enum TranslateMsg {
     Assistant(AssistantMsg),
     Lookup(LookupMsg),
     FocusEditor,
+    EditorScrolled(iced::widget::scrollable::Viewport),
     EditorCursorMoved(Point),
     OpenContextMenu,
     CloseContextMenu,
     LookupSelectedInDb,
+    AiSelectionAction(ether_core::ai::SelectionAiMode),
     // Sidebar controls
     ToggleSidebar,
     SidebarResizeStart,
@@ -237,6 +350,8 @@ pub enum TranslateMsg {
     PublishSummaryChanged(String),
     ConfirmPublish,
     OpenPublishedWikiPage,
+    QaJumpToLine(usize),
+    QaRestoreFilenames,
     // Bot settings shortcut from status bar
     OpenBotSettings,
 }
@@ -258,6 +373,7 @@ pub struct TranslateViewProps<'a> {
     pub tab_close_anim: Option<(usize, &'a str, f32)>,
     pub syntax_mode: SyntaxMode,
     pub word_wrap: bool,
+    pub low_spec_mode: bool,
     pub editor_font_size: f32,
     pub editor_line_height: f32,
     pub editor_font_family: &'a str,
@@ -271,7 +387,6 @@ pub struct TranslateViewProps<'a> {
     pub preview_error: Option<&'a str>,
     pub webview_unavailable: Option<&'a str>,
     pub fetching_en: bool,
-    pub available_games: [bool; 3],
     pub recent_changes: &'a [WikiRecentChangeItem],
     pub recent_changes_loading: bool,
     pub queue: &'a [String],
@@ -306,6 +421,10 @@ pub fn editor_input_id() -> iced::widget::Id {
     iced::widget::Id::new("translate_wikitext_editor")
 }
 
+pub fn editor_scroll_id() -> iced::widget::Id {
+    iced::widget::Id::new("translate_editor_scroll")
+}
+
 pub fn view_translate<'a>(mut props: TranslateViewProps<'a>) -> Element<'a, TranslateMsg> {
     let p = props.palette;
     let active_tab = props
@@ -334,6 +453,7 @@ pub fn view_translate<'a>(mut props: TranslateViewProps<'a>) -> Element<'a, Tran
             lookup_drawer_open: props.lookup_drawer_open,
             assistant_active: props.assistant_active,
             find_open: props.find_open,
+            word_wrap: props.word_wrap,
             preview_mode: props.preview_mode,
             preview_loading: props.preview_loading,
         });
@@ -349,7 +469,11 @@ pub fn view_translate<'a>(mut props: TranslateViewProps<'a>) -> Element<'a, Tran
     let find_t = props.find_bar_t.clamp(0.0, 1.0);
     if props.find_open || find_t > 0.01 {
         let match_count = active_tab
-            .map(|t| count_matches(&t.content.text(), props.find_query, props.find_case_sensitive))
+            .filter(|t| {
+                t.cached_find_query == props.find_query
+                    && t.cached_find_case == props.find_case_sensitive
+            })
+            .map(|t| t.cached_find_count)
             .unwrap_or(0);
         let p_find = p.with_alpha(find_t);
         let raw_find = view_find_bar(
@@ -444,8 +568,8 @@ pub fn view_translate<'a>(mut props: TranslateViewProps<'a>) -> Element<'a, Tran
             container(
                 container(
                     row![
-                        spinner(16.0, p.accent, props.spinner_angle, props.reduced, 0.0),
-                        text("Đang đếm số lượng & phân tích bài...")
+                        spinner(16.0, p.accent, props.spinner_angle, props.reduced, props.pulse_alpha),
+                        text(st::ASSISTANT_SCANNING_OVERLAY)
                             .font(theme::FONT_MEDIUM)
                             .size(theme::TEXT_CONTROL)
                             .color(p.text_primary),
@@ -474,7 +598,7 @@ pub fn view_translate<'a>(mut props: TranslateViewProps<'a>) -> Element<'a, Tran
     };
 
     let is_long_article = active_tab
-        .map(|t| t.content.text().len() > 25_000)
+        .map(|t| t.cached_byte_len > 25_000)
         .unwrap_or(false);
 
     let center_body: Element<'a, TranslateMsg> = if let Some(raw_drawer) = props.lookup_drawer.take() {
@@ -616,15 +740,8 @@ fn view_sidebar<'a>(
         _ => (sc::GAME_HSR_FULL, 1usize),
     };
     const GAME_IDS: [&str; 3] = ["genshin", "hsr", "zzz"];
-    let find_avail = |step: usize| -> Option<&'static str> {
-        [1usize, 2]
-            .into_iter()
-            .map(|k| (cur_idx + k * step) % 3)
-            .find(|&idx| props.available_games[idx])
-            .map(|idx| GAME_IDS[idx])
-    };
-    let prev_avail = find_avail(2);
-    let next_avail = find_avail(1);
+    let prev_game = GAME_IDS[(cur_idx + 2) % 3];
+    let next_game = GAME_IDS[(cur_idx + 1) % 3];
     let game_accent = p.game_color(game);
 
     let game_section = column![
@@ -634,13 +751,10 @@ fn view_sidebar<'a>(
             .color(p.text_secondary),
         container(
             row![
-                button(Icon::ChevronLeft.view(
-                    15.0,
-                    if prev_avail.is_some() { p.text_secondary } else { p.text_muted },
-                ))
-                .padding([7, 9])
-                .on_press_maybe(prev_avail.map(|g| TranslateMsg::SelectGame(g.to_string())))
-                .style(theme::ghost_btn(p, false)),
+                button(Icon::ChevronLeft.view(15.0, p.text_secondary))
+                    .padding([7, 9])
+                    .on_press(TranslateMsg::SelectGame(prev_game.to_string()))
+                    .style(theme::ghost_btn(p, false)),
                 container(
                     row![
                         container(space::horizontal())
@@ -657,13 +771,10 @@ fn view_sidebar<'a>(
                 )
                 .width(Fill)
                 .align_x(Alignment::Center),
-                button(Icon::ChevronRight.view(
-                    15.0,
-                    if next_avail.is_some() { p.text_secondary } else { p.text_muted },
-                ))
-                .padding([7, 9])
-                .on_press_maybe(next_avail.map(|g| TranslateMsg::SelectGame(g.to_string())))
-                .style(theme::ghost_btn(p, false)),
+                button(Icon::ChevronRight.view(15.0, p.text_secondary))
+                    .padding([7, 9])
+                    .on_press(TranslateMsg::SelectGame(next_game.to_string()))
+                    .style(theme::ghost_btn(p, false)),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
@@ -1168,6 +1279,7 @@ pub struct ActionBarProps {
     pub lookup_drawer_open: bool,
     pub assistant_active: bool,
     pub find_open: bool,
+    pub word_wrap: bool,
     pub preview_mode: PreviewMode,
     pub preview_loading: bool,
 }
@@ -1179,20 +1291,20 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
 
     let big_btn = |icon: Icon, label: &'static str, active: bool, msg: TranslateMsg| {
         let fg = if active { p.accent } else { p.text_primary };
-        let ic = p.accent;
+        let ic = if active { p.accent } else { p.text_secondary };
         button(
-            column![
-                icon.view(22.0, ic),
+            row![
+                icon.view(15.0, ic),
                 text(label)
                     .font(theme::FONT_SEMIBOLD)
-                    .size(theme::TEXT_CONTROL)
+                    .size(theme::TEXT_META)
                     .wrapping(text::Wrapping::None)
                     .color(fg),
             ]
-            .spacing(5)
-            .align_x(Alignment::Center),
+            .spacing(6)
+            .align_y(Alignment::Center),
         )
-        .padding([8, 14])
+        .padding([6, 10])
         .on_press(msg)
         .style(theme::ghost_btn(p, active))
     };
@@ -1203,7 +1315,7 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
                 icon,
                 text(label)
                     .font(theme::FONT_MEDIUM)
-                    .size(theme::TEXT_CONTROL)
+                    .size(theme::TEXT_META)
                     .wrapping(text::Wrapping::None)
                     .color(if !enabled {
                         p.text_muted
@@ -1213,158 +1325,120 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
                         p.text_primary
                     }),
             ]
-            .spacing(7)
+            .spacing(5)
             .align_y(Alignment::Center),
         )
-        .padding([5, 11])
+        .padding([6, 9])
         .on_press_maybe(enabled.then_some(msg))
         .style(theme::ghost_btn(p, active))
     };
 
-    // Group 1: SOẠN THẢO
-    let g_edit = column![
-        row![
-            big_btn(Icon::Clipboard, st::RIBBON_PASTE, false, TranslateMsg::PasteClipboard),
-            column![
-                small_btn(Icon::Scissors.view(15.0, p.text_secondary).into(), st::RIBBON_CUT, true, false, TranslateMsg::CutSelection),
-                small_btn(Icon::Copy.view(15.0, p.text_secondary).into(), st::RIBBON_COPY, true, false, TranslateMsg::CopySelection),
-            ]
-            .spacing(3),
-            column![
-                small_btn(
-                    Icon::Undo.view(15.0, if can_undo { p.text_secondary } else { p.text_muted }).into(),
-                    st::RIBBON_UNDO,
-                    can_undo,
-                    false,
-                    TranslateMsg::Undo,
-                ),
-                small_btn(
-                    Icon::Redo.view(15.0, if can_redo { p.text_secondary } else { p.text_muted }).into(),
-                    st::RIBBON_REDO,
-                    can_redo,
-                    false,
-                    TranslateMsg::Redo,
-                ),
-            ]
-            .spacing(3),
-            column![
-                small_btn(Icon::Check.view(15.0, p.text_secondary).into(), st::RIBBON_SELECT_ALL, true, false, TranslateMsg::SelectAllEditor),
-                small_btn(Icon::Trash.view(15.0, p.text_secondary).into(), st::RIBBON_DELETE, true, false, TranslateMsg::DeleteSelection),
-            ]
-            .spacing(3),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        text(st::RIBBON_GROUP_EDIT)
-            .font(theme::FONT_SEMIBOLD)
-            .size(11.5)
-            .wrapping(text::Wrapping::None)
-            .color(p.text_muted),
+    // Group 1: SOẠN THẢO (compact single-row toolbar)
+    let g_edit = row![
+        big_btn(Icon::Clipboard, st::RIBBON_PASTE, false, TranslateMsg::PasteClipboard),
+        small_btn(Icon::Scissors.view(14.0, p.text_secondary).into(), st::RIBBON_CUT, true, false, TranslateMsg::CutSelection),
+        small_btn(Icon::Copy.view(14.0, p.text_secondary).into(), st::RIBBON_COPY, true, false, TranslateMsg::CopySelection),
+        small_btn(
+            Icon::Undo.view(14.0, if can_undo { p.text_secondary } else { p.text_muted }).into(),
+            st::RIBBON_UNDO,
+            can_undo,
+            false,
+            TranslateMsg::Undo,
+        ),
+        small_btn(
+            Icon::Redo.view(14.0, if can_redo { p.text_secondary } else { p.text_muted }).into(),
+            st::RIBBON_REDO,
+            can_redo,
+            false,
+            TranslateMsg::Redo,
+        ),
+        small_btn(Icon::Check.view(14.0, p.text_secondary).into(), st::RIBBON_SELECT_ALL, true, false, TranslateMsg::SelectAllEditor),
+        small_btn(Icon::Trash.view(14.0, p.text_secondary).into(), st::RIBBON_DELETE, true, false, TranslateMsg::DeleteSelection),
     ]
-    .spacing(4)
-    .align_x(Alignment::Center);
+    .spacing(3)
+    .align_y(Alignment::Center);
 
     // Group 2: WIKI
-    let g_wiki = column![
-        row![
-            big_btn(
-                Icon::Search,
-                st::BTN_LOOKUP,
-                false,
-                TranslateMsg::LookupSelectedInDb,
-            ),
-            column![
-                small_btn(
-                    Icon::ExternalLink.view(15.0, p.text_secondary).into(),
-                    st::RIBBON_WIKILINK,
-                    true,
-                    false,
-                    TranslateMsg::WrapSelection(WrapKind::Wikilink),
-                ),
-                small_btn(
-                    text("<>").font(theme::FONT_BOLD).size(12.5).color(p.text_secondary).into(),
-                    st::RIBBON_PIPELINK,
-                    true,
-                    false,
-                    TranslateMsg::WrapSelection(WrapKind::PipeLink),
-                ),
-            ]
-            .spacing(3),
-            column![
-                small_btn(
-                    text("B").font(theme::FONT_BOLD).size(13.5).color(p.text_secondary).into(),
-                    st::RIBBON_BOLD,
-                    true,
-                    false,
-                    TranslateMsg::WrapSelection(WrapKind::Bold),
-                ),
-                small_btn(
-                    text("I").font(theme::FONT_SEMIBOLD).size(13.5).color(p.text_secondary).into(),
-                    st::RIBBON_ITALIC,
-                    true,
-                    false,
-                    TranslateMsg::WrapSelection(WrapKind::Italic),
-                ),
-            ]
-            .spacing(3),
-            column![
-                small_btn(
-                    Icon::Book.view(15.0, p.text_secondary).into(),
-                    st::RIBBON_GLOSSARY,
-                    true,
-                    false,
-                    TranslateMsg::OpenLookupGlossary,
-                ),
-                small_btn(
-                    Icon::Search.view(15.0, if props.find_open { p.accent } else { p.text_secondary }).into(),
-                    st::RIBBON_FIND_REPLACE,
-                    true,
-                    props.find_open,
-                    TranslateMsg::ToggleFindBar,
-                ),
-            ]
-            .spacing(3),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        text(st::RIBBON_GROUP_WIKI)
-            .font(theme::FONT_SEMIBOLD)
-            .size(11.5)
-            .wrapping(text::Wrapping::None)
-            .color(p.text_muted),
+    let g_wiki = row![
+        big_btn(
+            Icon::Search,
+            st::BTN_LOOKUP,
+            false,
+            TranslateMsg::LookupSelectedInDb,
+        ),
+        small_btn(
+            Icon::ExternalLink.view(14.0, p.text_secondary).into(),
+            st::RIBBON_WIKILINK,
+            true,
+            false,
+            TranslateMsg::WrapSelection(WrapKind::Wikilink),
+        ),
+        small_btn(
+            text("<>").font(theme::FONT_BOLD).size(12.0).color(p.text_secondary).into(),
+            st::RIBBON_PIPELINK,
+            true,
+            false,
+            TranslateMsg::WrapSelection(WrapKind::PipeLink),
+        ),
+        small_btn(
+            text("B").font(theme::FONT_BOLD).size(13.0).color(p.text_secondary).into(),
+            st::RIBBON_BOLD,
+            true,
+            false,
+            TranslateMsg::WrapSelection(WrapKind::Bold),
+        ),
+        small_btn(
+            text("I").font(theme::FONT_SEMIBOLD).size(13.0).color(p.text_secondary).into(),
+            st::RIBBON_ITALIC,
+            true,
+            false,
+            TranslateMsg::WrapSelection(WrapKind::Italic),
+        ),
+        small_btn(
+            Icon::Book.view(14.0, p.text_secondary).into(),
+            st::RIBBON_GLOSSARY,
+            true,
+            false,
+            TranslateMsg::OpenLookupGlossary,
+        ),
+        small_btn(
+            Icon::Search.view(14.0, if props.find_open { p.accent } else { p.text_secondary }).into(),
+            st::RIBBON_FIND_REPLACE,
+            true,
+            props.find_open,
+            TranslateMsg::ToggleFindBar,
+        ),
+        small_btn(
+            Icon::List.view(14.0, if props.word_wrap { p.accent } else { p.text_secondary }).into(),
+            st::RIBBON_WORD_WRAP,
+            true,
+            props.word_wrap,
+            TranslateMsg::ToggleWordWrap,
+        ),
     ]
-    .spacing(4)
-    .align_x(Alignment::Center);
+    .spacing(3)
+    .align_y(Alignment::Center);
 
     // Group 3: HỖ TRỢ
-    let g_assist = column![
-        row![
-            big_btn(
-                Icon::Sparkles,
-                st::MODE_ASSISTANT,
-                props.assistant_active,
-                TranslateMsg::ToggleAssistantMode,
-            ),
-            big_btn(
-                Icon::Book,
-                "Thanh bên",
-                props.lookup_drawer_open,
-                TranslateMsg::ToggleLookupDrawer,
-            ),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        text(st::RIBBON_GROUP_ASSIST)
-            .font(theme::FONT_SEMIBOLD)
-            .size(11.5)
-            .wrapping(text::Wrapping::None)
-            .color(p.text_muted),
+    let g_assist = row![
+        big_btn(
+            Icon::Sparkles,
+            st::MODE_ASSISTANT,
+            props.assistant_active,
+            TranslateMsg::ToggleAssistantMode,
+        ),
+        big_btn(
+            Icon::Book,
+            st::RIBBON_LOOKUP_SIDEBAR,
+            props.lookup_drawer_open,
+            TranslateMsg::ToggleLookupDrawer,
+        ),
     ]
-    .spacing(4)
-    .align_x(Alignment::Center);
+    .spacing(3)
+    .align_y(Alignment::Center);
 
     let ribbon_div = || {
-        container(space::vertical().height(54))
+        container(space::vertical().height(20))
             .width(Length::Fixed(1.0))
             .style(theme::divider_style(p))
     };
@@ -1376,7 +1450,7 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
         ribbon_div(),
         g_assist,
     ]
-    .spacing(18)
+    .spacing(10)
     .align_y(Alignment::Center);
 
     let groups_scroll = scrollable(groups_row)
@@ -1387,30 +1461,40 @@ pub fn view_action_bar<'a>(props: ActionBarProps) -> Element<'a, TranslateMsg> {
         .style(theme::thin_scrollable(p));
 
     let mut bar = row![groups_scroll]
-        .spacing(12)
+        .spacing(8)
         .align_y(Alignment::Center);
 
     if props.preview_mode != PreviewMode::EditorOnly {
         let utility_right = row![
-            button(Icon::Refresh.view(17.0, if props.preview_loading { p.accent } else { p.text_secondary }))
-                .padding([8, 10])
-                .on_press_maybe((!props.preview_loading).then_some(TranslateMsg::RefreshPreview))
-                .style(theme::ghost_btn(p, false)),
-            button(Icon::ExternalLink.view(17.0, p.text_secondary))
-                .padding([8, 10])
-                .on_press(TranslateMsg::OpenPreviewInBrowser)
-                .style(theme::ghost_btn(p, false)),
+            theme::with_tooltip(
+                button(Icon::Refresh.view(16.0, if props.preview_loading { p.accent } else { p.text_secondary }))
+                    .padding([6, 8])
+                    .on_press_maybe((!props.preview_loading).then_some(TranslateMsg::RefreshPreview))
+                    .style(theme::ghost_btn(p, false)),
+                stip::PREVIEW_REFRESH,
+                iced::widget::tooltip::Position::Bottom,
+                p,
+            ),
+            theme::with_tooltip(
+                button(Icon::ExternalLink.view(16.0, p.text_secondary))
+                    .padding([6, 8])
+                    .on_press(TranslateMsg::OpenPreviewInBrowser)
+                    .style(theme::ghost_btn(p, false)),
+                stip::PREVIEW_OPEN_BROWSER,
+                iced::widget::tooltip::Position::Bottom,
+                p,
+            ),
         ]
-        .spacing(6)
+        .spacing(4)
         .align_y(Alignment::Center);
         bar = bar.push(utility_right);
     }
 
     container(bar)
         .width(Fill)
-        .height(Length::Fixed(120.0))
+        .height(Length::Fixed(48.0))
         .align_y(Alignment::Center)
-        .padding([8, 16])
+        .padding([4, 12])
         .style(theme::chrome_bar_style(p))
         .into()
 }
@@ -1459,10 +1543,15 @@ fn view_find_bar<'a>(
             .on_press(TranslateMsg::ReplaceAll)
             .style(theme::subtle_btn(p)),
         space::horizontal(),
-        button(Icon::Close.view(15.0, p.text_secondary))
-            .padding([5, 7])
-            .on_press(TranslateMsg::ToggleFindBar)
-            .style(theme::ghost_btn(p, false)),
+        theme::with_tooltip(
+            button(Icon::Close.view(15.0, p.text_secondary))
+                .padding([5, 7])
+                .on_press(TranslateMsg::ToggleFindBar)
+                .style(theme::ghost_btn(p, false)),
+            stip::FIND_CLOSE,
+            iced::widget::tooltip::Position::Bottom,
+            p,
+        ),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -1532,7 +1621,6 @@ fn view_editor_surface<'a>(
         .size(props.editor_font_size)
         .line_height(props.editor_line_height)
         .padding([14, 16])
-        .highlight_with::<WikitextHighlighter>(hl_settings, format_wikitext_span)
         .style(theme::text_editor_style(p))
         .height(Length::Shrink)
         .min_height(400.0);
@@ -1541,19 +1629,18 @@ fn view_editor_surface<'a>(
         editor = editor.wrapping(iced::widget::text::Wrapping::None);
     }
 
-    let lines = tab.content.line_count().max(1);
-    let mut nums = String::with_capacity(lines * 5);
-    for n in 1..=lines {
-        use std::fmt::Write as _;
-        if n > 1 {
-            nums.push('\n');
-        }
-        let _ = write!(&mut nums, "{n:>4}");
-    }
+    let editor_el: Element<'a, TranslateMsg> =
+        if props.low_spec_mode && tab.cached_byte_len > 25_000 {
+            editor.into()
+        } else {
+            editor
+                .highlight_with::<WikitextHighlighter>(hl_settings, format_wikitext_span)
+                .into()
+        };
 
     let gutter_w = 58.0_f32;
     let gutter = container(
-        text(nums)
+        text(tab.cached_gutter_nums.as_str())
             .font(ed_font)
             .size(props.editor_font_size)
             .line_height(props.editor_line_height)
@@ -1562,33 +1649,61 @@ fn view_editor_surface<'a>(
     .padding([14, 10])
     .width(Length::Fixed(gutter_w));
 
-    let cursor_line = tab.content.cursor().position.line;
-    let line_px = (props.editor_font_size * props.editor_line_height).max(16.0);
-    let highlight_top = 14.0 + (cursor_line as f32) * line_px;
-    let line_hl_col = iced::Color {
-        a: 0.55,
-        ..p.bg_hover
-    };
-    let active_line_layer = column![
-        space::vertical().height(Length::Fixed(highlight_top)),
-        container(space::horizontal())
+    // Only draw the single-line highlight overlay when word wrap is off.
+    // When word wrap is on, Iced 0.14's `text_editor` does not expose wrapped visual line offsets,
+    // so a logical-line overlay would drift onto the wrong visual row (especially when zoomed in).
+    let base_locked = stack![
+        row![
+            gutter,
+            space::horizontal().width(Length::Fixed(1.0)),
+            editor_el,
+        ],
+    ];
+    let locked = if props.word_wrap {
+        base_locked
+    } else {
+        let cursor_line = tab.content.cursor().position.line;
+        let line_hl_col = iced::Color {
+            a: 0.55,
+            ..p.bg_hover
+        };
+        // Render spacer & highlight height using the exact same `text` engine and metrics as
+        // `gutter` and `text_editor` so the active-line bar never drifts from the cursor due to
+        // fractional line-height rounding (e.g. 14px * 1.6 rounded per line in cosmic-text).
+        let mut hl_col = column![];
+        if cursor_line > 0 {
+            let mut spacer = String::with_capacity(cursor_line * 2);
+            for i in 0..cursor_line {
+                if i > 0 {
+                    spacer.push('\n');
+                }
+                spacer.push(' ');
+            }
+            hl_col = hl_col.push(
+                text(spacer)
+                    .font(ed_font)
+                    .size(props.editor_font_size)
+                    .line_height(props.editor_line_height)
+                    .color(iced::Color::TRANSPARENT),
+            );
+        }
+        hl_col = hl_col.push(
+            container(
+                text(" ")
+                    .font(ed_font)
+                    .size(props.editor_font_size)
+                    .line_height(props.editor_line_height)
+                    .color(iced::Color::TRANSPARENT),
+            )
             .width(Fill)
-            .height(Length::Fixed(line_px))
             .style(move |_| container::Style {
                 background: Some(line_hl_col.into()),
                 ..Default::default()
             }),
-    ]
-    .width(Fill);
-
-    let locked = stack![
-        active_line_layer,
-        row![
-            gutter,
-            space::horizontal().width(Length::Fixed(1.0)),
-            editor,
-        ],
-    ];
+        );
+        let active_line_layer = container(hl_col).padding([14, 0]).width(Fill);
+        base_locked.push_under(active_line_layer)
+    };
 
     // Full-height backdrop guarantees the gutter band and 1px divider always span 100% height down to the Status Bar.
     let full_height_backdrop = row![
@@ -1618,9 +1733,11 @@ fn view_editor_surface<'a>(
         .on_press(TranslateMsg::FocusEditor);
 
     let scroll_layer = scrollable(locked)
+        .id(editor_scroll_id())
         .width(Fill)
         .height(Fill)
         .direction(theme::thin_v_scroll())
+        .on_scroll(TranslateMsg::EditorScrolled)
         .style(theme::thin_scrollable(p));
 
     let editor_box = mouse_area(stack![backdrop_hit, scroll_layer])
@@ -1772,8 +1889,7 @@ fn view_status_bar<'a>(
     let (line, col, chars, is_dirty) = active_tab
         .map(|t| {
             let cur = t.content.cursor().position;
-            let text_len = t.content.text().chars().count();
-            (cur.line + 1, cur.column + 1, text_len, t.dirty)
+            (cur.line + 1, cur.column + 1, t.cached_char_count, t.dirty)
         })
         .unwrap_or((1, 1, 0, false));
 
@@ -1795,7 +1911,7 @@ fn view_status_bar<'a>(
         st::STATUS_SAVED_SHORT.to_string()
     } else {
         let rel = format_relative_saved_time(props.last_saved_time);
-        format!("Đã lưu ({rel})")
+        strings::fmt(st::STATUS_SAVED_SHORT_AT, &[("time", &rel)])
     };
 
     let (preview_label, next_preview_mode) = match props.preview_mode {
@@ -2064,6 +2180,7 @@ pub fn view_publish_modal<'a>(
     bot_configured: bool,
     checking_page: bool,
     page_check: Option<&'a WikiPageCheckResult>,
+    qa_report: Option<&'a LintReport>,
     publishing: bool,
     publish_feedback: Option<&'a (bool, String)>,
 ) -> Element<'a, TranslateMsg> {
@@ -2195,6 +2312,7 @@ pub fn view_publish_modal<'a>(
         .width(Fill)
         .style(theme::subpanel_style(p)),
         check_banner,
+        view_qa_panel(p, qa_report),
         column![
             text(st::PUBLISH_SUMMARY_LABEL).font(theme::FONT_MEDIUM).size(theme::TEXT_META).color(p.text_secondary),
             text_input(st::PUBLISH_SUMMARY_DEFAULT, summary)
@@ -2314,7 +2432,7 @@ pub fn view_publish_modal<'a>(
     body = body.push(footer);
 
     let dialog = container(body)
-        .width(Length::Fixed(520.0))
+        .width(Length::Fixed(580.0))
         .padding([18, 20])
         .style(theme::modal_style(p));
 
@@ -2336,6 +2454,188 @@ pub fn view_publish_modal<'a>(
     .height(Fill)
     .style(theme::backdrop_style(p))
     .into()
+}
+
+fn view_qa_panel<'a>(p: Palette, qa_report: Option<&'a LintReport>) -> Element<'a, TranslateMsg> {
+    let Some(report) = qa_report else {
+        return space::vertical().height(0).into();
+    };
+
+    let err_count = report.error_count();
+    let warn_count = report.warning_count();
+    let has_fn_mismatch = report.has_filename_mismatch();
+
+    if report.is_clean() {
+        return container(
+            row![
+                Icon::Check.view(15.0, p.success),
+                text(st::QA_TITLE)
+                    .font(theme::FONT_SEMIBOLD)
+                    .size(theme::TEXT_CONTROL)
+                    .color(p.text_primary),
+                text(st::QA_CLEAN)
+                    .size(theme::TEXT_CONTROL)
+                    .color(p.success),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([9, 13])
+        .width(Fill)
+        .style(theme::pill_badge_style(p.success_soft, p.success, p.success))
+        .into();
+    }
+
+    let mut summary_row = row![
+        Icon::Alert.view(
+            15.0,
+            if err_count > 0 { p.danger } else { p.warning },
+        ),
+        text(st::QA_TITLE)
+            .font(theme::FONT_SEMIBOLD)
+            .size(theme::TEXT_CONTROL)
+            .color(p.text_primary),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if err_count > 0 {
+        let s = err_count.to_string();
+        summary_row = summary_row.push(
+            container(
+                text(strings::fmt(st::QA_SUMMARY_ERRORS, &[("count", &s)]))
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_META)
+                    .color(p.danger),
+            )
+            .padding([2, 8])
+            .style(theme::pill_badge_style(p.danger_soft, p.danger, p.danger)),
+        );
+    }
+    if warn_count > 0 {
+        let s = warn_count.to_string();
+        summary_row = summary_row.push(
+            container(
+                text(strings::fmt(st::QA_SUMMARY_WARNINGS, &[("count", &s)]))
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_META)
+                    .color(p.warning),
+            )
+            .padding([2, 8])
+            .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning)),
+        );
+    }
+
+    summary_row = summary_row.push(space::horizontal());
+
+    if has_fn_mismatch {
+        summary_row = summary_row.push(
+            button(
+                text(st::QA_BTN_RESTORE_FILENAMES)
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_META)
+                    .color(p.accent),
+            )
+            .padding([4, 10])
+            .on_press(TranslateMsg::QaRestoreFilenames)
+            .style(theme::subtle_btn(p)),
+        );
+    }
+
+    let mut list_col = column![].spacing(4);
+
+    if err_count > 0 {
+        let s = err_count.to_string();
+        list_col = list_col.push(
+            text(strings::fmt(st::QA_GROUP_ERRORS, &[("count", &s)]))
+                .font(theme::FONT_SEMIBOLD)
+                .size(theme::TEXT_META)
+                .color(p.danger),
+        );
+        for issue in report
+            .issues
+            .iter()
+            .filter(|i| i.severity == LintSeverity::Error)
+        {
+            list_col = list_col.push(view_qa_issue_row(p, issue.line, &issue.message, p.danger));
+        }
+    }
+
+    if warn_count > 0 {
+        let s = warn_count.to_string();
+        list_col = list_col.push(
+            text(strings::fmt(st::QA_GROUP_WARNINGS, &[("count", &s)]))
+                .font(theme::FONT_SEMIBOLD)
+                .size(theme::TEXT_META)
+                .color(p.warning),
+        );
+        for issue in report
+            .issues
+            .iter()
+            .filter(|i| i.severity == LintSeverity::Warning)
+        {
+            list_col = list_col.push(view_qa_issue_row(p, issue.line, &issue.message, p.warning));
+        }
+    }
+
+    container(
+        column![
+            summary_row,
+            scrollable(list_col)
+                .width(Fill)
+                .height(Length::Shrink)
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(6)
+                        .scroller_width(6),
+                )),
+        ]
+        .spacing(8),
+    )
+    .max_height(240.0)
+    .padding([10, 13])
+    .width(Fill)
+    .style(theme::subpanel_style(p))
+    .into()
+}
+
+fn view_qa_issue_row<'a>(
+    p: Palette,
+    line: Option<usize>,
+    message: &'a str,
+    accent: iced::Color,
+) -> Element<'a, TranslateMsg> {
+    let mut r = row![].spacing(8).align_y(Alignment::Center);
+    if let Some(ln) = line {
+        let ls = ln.to_string();
+        r = r.push(
+            container(
+                text(strings::fmt(st::QA_LINE_LABEL, &[("line", &ls)]))
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_META)
+                    .color(accent),
+            )
+            .padding([1, 6])
+            .style(theme::pill_badge_style(p.bg_surface, p.border, accent)),
+        );
+    }
+    r = r.push(
+        text(message)
+            .size(theme::TEXT_META)
+            .color(p.text_primary)
+            .width(Fill),
+    );
+
+    if let Some(ln) = line {
+        button(r)
+            .width(Fill)
+            .padding([4, 6])
+            .on_press(TranslateMsg::QaJumpToLine(ln))
+            .style(theme::ghost_btn(p, false))
+            .into()
+    } else {
+        container(r).width(Fill).padding([4, 6]).into()
+    }
 }
 
 pub fn count_matches(text: &str, query: &str, case_sensitive: bool) -> usize {
@@ -2401,10 +2701,12 @@ fn format_relative_saved_time(raw: &str) -> String {
         86_400 - saved.signed_duration_since(now).num_seconds()
     };
     if diff < 60 {
-        "vừa xong".to_string()
+        st::REL_JUST_NOW.to_string()
     } else if diff < 3600 {
-        format!("{} phút trước", diff / 60)
+        let mins = (diff / 60).to_string();
+        strings::fmt(st::REL_MINUTES_AGO, &[("count", &mins)])
     } else {
-        format!("{} giờ trước", diff / 3600)
+        let hrs = (diff / 3600).to_string();
+        strings::fmt(st::REL_HOURS_AGO, &[("count", &hrs)])
     }
 }

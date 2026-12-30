@@ -791,3 +791,229 @@ fn glossary_seeds_default_on_fresh_dir_and_preserves_user_edits() {
     assert_eq!(reloaded.lookup_ci("CustomTermXYZ"), Some("Thuật Ngữ Tùy Chỉnh"));
     assert_eq!(reloaded.lookup_ci("Dialogue"), Some("Lời Thoại"));
 }
+
+#[test]
+fn filenames_are_never_auto_translated_or_replaced() {
+    use ether_core::paths::{is_filename_token, restore_original_filenames};
+
+    // Valid extensions (1–10 ASCII alphanumeric chars starting with a letter) & compound extensions
+    assert!(is_filename_token("Primogem.png"));
+    assert!(is_filename_token("Item Primogem.webp"));
+    assert!(is_filename_token("VO_Kafka_01.ogg"));
+    assert!(is_filename_token("archive.tar.gz"));
+    assert!(is_filename_token("main.c"));
+    assert!(is_filename_token("README.markdown"));
+
+    // Negative cases: versions, plain words, sentence periods, abbreviations
+    assert!(!is_filename_token("Primogem"));
+    assert!(!is_filename_token("Primogem. Next sentence"));
+    assert!(!is_filename_token("Version 4.6"));
+    assert!(!is_filename_token("v1.0.0"));
+    assert!(!is_filename_token("e.g."));
+    assert!(!is_filename_token("U.S."));
+
+    // Whole-word replacement translates prose occurrences but leaves filenames intact,
+    // including filenames with spaces inside File:/Image:/Media: targets.
+    let (res, count) = replace_whole_word_ci(
+        "Primogem dùng để cầu nguyện, xem Primogem.png hoặc [[File:Item Primogem.png|thumb|Primogem icon]].",
+        "Primogem",
+        "Nguyên Thạch",
+    );
+    assert_eq!(count, 2);
+    assert_eq!(
+        res,
+        "Nguyên Thạch dùng để cầu nguyện, xem Primogem.png hoặc [[File:Item Primogem.png|thumb|Nguyên Thạch icon]]."
+    );
+
+    // Positional restoration per lowercased extension protects against LLM/manual renames.
+    let source = "See [[File:Item Primogem.png|thumb|Primogem icon]], [[File:Banner_A.png]], and VO_Kafka_01.ogg.";
+    let draft = "Xem [[File:Vật Phẩm Nguyên Thạch.png|thumb|Biểu tượng Nguyên Thạch]], [[File:Biểu_ngữ_A.png]], và Âm_Kafka_01.ogg.";
+    let restored = restore_original_filenames(source, draft);
+    assert_eq!(
+        restored,
+        "Xem [[File:Item Primogem.png|thumb|Biểu tượng Nguyên Thạch]], [[File:Banner_A.png]], và VO_Kafka_01.ogg."
+    );
+
+    // Sentence periods & abbreviations are not misclassified as filenames.
+    let src_sent = "Use Primogem. Next sentence, e.g. v1.0.0.";
+    let dst_sent = "Dùng Nguyên Thạch. Câu tiếp theo, e.g. v1.0.0.";
+    assert_eq!(restore_original_filenames(src_sent, dst_sent), dst_sent);
+}
+
+#[test]
+fn qa_linter_detects_syntax_filenames_parity_categories_and_english() {
+    use ether_core::lint::{LintSeverity, lint_wikitext};
+
+    // Clean wikitext with matching source produces 0 issues.
+    let clean_src = "{{Other Languages\n|en = Trailblaze\n|vi = Khai Phá\n}}\n[[File:Item Primogem.png|thumb|Primogem icon]]\n<ref>Nguồn</ref>\n[[Thể loại:Nhân Vật]]\n[[en:Trailblaze]]";
+    let clean_cur = "{{Other Languages\n|en = Trailblaze\n|vi = Khai Phá\n}}\n[[File:Item Primogem.png|thumb|Biểu tượng Nguyên Thạch]]\n<ref>Nguồn tham khảo</ref>\n[[Thể loại:Nhân Vật]]\n[[en:Trailblaze]]";
+    assert!(lint_wikitext(clean_src, clean_cur).is_clean());
+
+    // Empty source skips parity & filename-diff checks but still catches syntax/duplicates/EN.
+    let no_src = "{{Unclosed\n'''Bold\n[[Thể loại:A]]\n[[Thể loại:A]]\n[[zz:Unknown]]\nThis is definitely leftover English prose.";
+    let rep_no_src = lint_wikitext("", no_src);
+    assert!(rep_no_src.issues.iter().any(|i| i.code == "brace_unclosed" && i.severity == LintSeverity::Error));
+    assert!(rep_no_src.issues.iter().any(|i| i.code == "quote_bold_unclosed" && i.line == Some(2)));
+    assert!(rep_no_src.issues.iter().any(|i| i.code == "category_duplicate" && i.line == Some(4)));
+    assert!(rep_no_src.issues.iter().any(|i| i.code == "interwiki_invalid" && i.line == Some(5)));
+    assert!(rep_no_src.issues.iter().any(|i| i.code == "leftover_en" && i.line == Some(6)));
+    assert!(!rep_no_src.has_filename_mismatch());
+
+    // With source: catches renamed filenames, missing {{Other Languages}} key, ref count mismatch, and stray comments.
+    let src = "{{Other Languages\n|en = Test\n|vi = Thử\n}}\n[[File:Item Primogem.png]]\n<ref>A</ref>";
+    let cur = "{{Other Languages\n|en = Test\n}}\n[[File:Nguyên Thạch.png]]\n<!-- unclosed";
+    let rep = lint_wikitext(src, cur);
+    assert!(rep.has_filename_mismatch());
+    assert!(rep.issues.iter().any(|i| i.code == "comment_unclosed" && i.severity == LintSeverity::Error));
+    assert!(rep.issues.iter().any(|i| i.code == "ref_count_mismatch" && i.severity == LintSeverity::Warning));
+    assert!(rep.issues.iter().any(|i| i.code == "param_key_missing" && i.message.contains("vi")));
+}
+
+#[test]
+fn vi_langlink_parser_and_candidate_dedup() {
+    use ether_core::fandom_api::{
+        collect_vi_title_candidates, extract_vi_langlink_from_mediawiki_json,
+    };
+
+    let json = r#"{"query":{"pages":{"42":{"title":"Trailblaze","langlinks":[{"lang":"vi","*":"Khai Phá"}]}}}}"#;
+    assert_eq!(
+        extract_vi_langlink_from_mediawiki_json(json).as_deref(),
+        Some("Khai Phá")
+    );
+    let missing_json = r#"{"query":{"pages":{"-1":{"title":"Nope","missing":""}}}}"#;
+    assert_eq!(extract_vi_langlink_from_mediawiki_json(missing_json), None);
+
+    let cands = collect_vi_title_candidates(
+        Some("  Khai Phá "),
+        Some("khai phá"),
+        Some("Hành Trình Khai Phá"),
+        Some("Khai Phá"),
+    );
+    assert_eq!(cands, vec!["Khai Phá", "Hành Trình Khai Phá"]);
+}
+
+#[test]
+fn ai_config_dpapi_url_parser_and_filename_restore() {
+    use ether_core::ai::{
+        chat_completions_url, extract_chat_completion_text, extract_model_options,
+        find_preset_by_id, is_text_generation_model, models_url,
+    };
+    use ether_core::paths::restore_original_filenames;
+    use ether_core::settings::AppSettingsConfig;
+
+    // URL normalization
+    assert_eq!(
+        chat_completions_url("https://api.openai.com/v1/"),
+        "https://api.openai.com/v1/chat/completions"
+    );
+    assert_eq!(
+        chat_completions_url("http://localhost:11434/v1/chat/completions"),
+        "http://localhost:11434/v1/chat/completions"
+    );
+    assert_eq!(
+        models_url("https://api.openai.com/v1/"),
+        "https://api.openai.com/v1/models"
+    );
+    assert_eq!(
+        models_url("https://api.openai.com/v1/chat/completions"),
+        "https://api.openai.com/v1/models"
+    );
+    assert!(is_text_generation_model("gemini-3.8-flash"));
+    assert!(is_text_generation_model("gpt-6-luna"));
+    assert!(is_text_generation_model("deepseek-flash"));
+    assert!(!is_text_generation_model("imagen-3.0-generate-002"));
+    assert!(!is_text_generation_model("veo-2.0-generate"));
+    assert!(!is_text_generation_model("whisper-1"));
+    assert!(!is_text_generation_model("text-embedding-3-small"));
+    assert!(!is_text_generation_model("gpt-healthcare"));
+    assert!(!is_text_generation_model("gpt-codex-mini"));
+    assert!(!is_text_generation_model("gpt-search-api"));
+    assert!(!is_text_generation_model("gpt-4o-2025-04-14"));
+    assert!(!is_text_generation_model("gpt-4o-0806"));
+    assert!(!is_text_generation_model("gemini-live-translate"));
+    assert!(!is_text_generation_model("gemini-2.5-pro-preview"));
+    assert!(!is_text_generation_model("gemini-2.5-flash-thinking"));
+    assert!(!is_text_generation_model("gemini-omni"));
+    assert!(!is_text_generation_model("gemini-deep-research"));
+    assert!(!is_text_generation_model("gemini-antigravity"));
+    assert!(!is_text_generation_model("gemini-decision"));
+    assert!(!is_text_generation_model("gemini-live-duplex"));
+    assert!(!is_text_generation_model("gemini-live-extended"));
+    let models_json = r#"{"data":[{"id":"models/gemini-2.5-flash"},{"id":"gpt-4o-mini"},{"id":"gpt-4o-mini"},{"id":"imagen-3.0-generate"},{"id":"veo-2"},{"id":"google/gemini-2.5-pro","name":"Gemini 2.5 Pro"}]}"#;
+    let opts = extract_model_options(models_json).unwrap();
+    assert_eq!(opts.len(), 3);
+    assert_eq!(opts[0].display_name, "Gemini 2.5 Flash");
+    assert_eq!(opts[1].display_name, "Gemini 2.5 Pro");
+    assert_eq!(opts[2].display_name, "GPT 4o Mini");
+    assert!(!find_preset_by_id("ollama").requires_key);
+    assert!(find_preset_by_id("gemini").requires_key);
+
+    // Response parser
+    let body = r#"{"choices":[{"message":{"content":"  Xin chào  "}}]}"#;
+    assert_eq!(extract_chat_completion_text(body).unwrap(), "Xin chào");
+    let err_body = r#"{"error":{"message":"invalid key"}}"#;
+    assert!(extract_chat_completion_text(err_body).unwrap_err().contains("invalid key"));
+
+    // DPAPI roundtrip for AiApiKey
+    let tmp = TempDir::new().unwrap();
+    let mut cfg = AppSettingsConfig::default();
+    cfg.ai_api_key = "sk-test-secret-123".into();
+    cfg.save_to_dir(tmp.path()).unwrap();
+    let raw = std::fs::read_to_string(AppSettingsConfig::settings_path(tmp.path())).unwrap();
+    assert!(!raw.contains("sk-test-secret-123"));
+    let loaded = AppSettingsConfig::load_from_dir(tmp.path());
+    assert_eq!(loaded.ai_api_key, "sk-test-secret-123");
+
+    // Filename restoration after AI output
+    let src = "See [[File:Item Primogem.png|thumb|Primogem icon]] and VO_Kafka_01.ogg.";
+    let ai_out = "Xem [[File:Nguyên Thạch.png|thumb|Biểu tượng Nguyên Thạch]] và Âm_Kafka_01.ogg.";
+    assert_eq!(
+        restore_original_filenames(src, ai_out),
+        "Xem [[File:Item Primogem.png|thumb|Biểu tượng Nguyên Thạch]] và VO_Kafka_01.ogg."
+    );
+}
+
+#[test]
+fn assistant_ai_term_and_prose_helpers() {
+    use ether_core::ai::{
+        AssistantAiMode, build_assistant_ai_prompt, sanitize_assistant_ai_output,
+    };
+
+    let sources = vec!["Item Primogem.png".to_string(), "Star Rail Pass".to_string()];
+    let (sys, usr) = build_assistant_ai_prompt(
+        AssistantAiMode::Term,
+        &sources,
+        &[("Trailblaze".into(), "Khai Phá".into())],
+        None,
+    );
+    assert!(sys.contains("KHÔNG thêm dấu chấm cuối câu"));
+    assert!(usr.contains("[1] Item Primogem.png"));
+    assert!(usr.contains("[2] Star Rail Pass"));
+    assert!(usr.contains("Trailblaze => Khai Phá"));
+
+    assert_eq!(
+        sanitize_assistant_ai_output(AssistantAiMode::Term, "Star Rail Pass", "Vé Tinh Cầu."),
+        "Vé Tinh Cầu"
+    );
+    assert_eq!(
+        sanitize_assistant_ai_output(
+            AssistantAiMode::Prose,
+            "Look at [[File:Item Primogem.png]].",
+            "Nhìn [[File:Nguyên Thạch.png]]."
+        ),
+        "Nhìn [[File:Item Primogem.png]]."
+    );
+}
+
+#[test]
+fn low_spec_mode_override_forces_reduced_motion() {
+    use ether_core::settings::AppSettingsConfig;
+
+    let mut cfg = AppSettingsConfig::default();
+    cfg.low_spec_mode = Some(true);
+    assert!(cfg.effective_low_spec_mode());
+    assert!(cfg.prefers_reduced_motion());
+
+    cfg.low_spec_mode = Some(false);
+    assert!(!cfg.effective_low_spec_mode());
+}

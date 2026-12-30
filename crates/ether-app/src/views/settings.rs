@@ -3,6 +3,7 @@ use iced::widget::{
 };
 use iced::{Alignment, ContentFit, Element, Fill, Length};
 
+use ether_core::ai::{AI_PRESETS, AiModelOption, find_preset_by_id};
 use ether_core::credits;
 use ether_core::settings::{AppSettingsConfig, MotionPreference};
 use ether_core::strings::{self, app as sa, common as sc, settings as ss};
@@ -18,6 +19,7 @@ use crate::theme::{self, Palette};
 pub enum SettingsTab {
     System,
     FandomBot,
+    Ai,
     Credits,
 }
 
@@ -35,9 +37,18 @@ pub enum SettingsMsg {
     ToggleTheme,
     UiScaleChanged(String),
     MotionPreferenceChanged(String),
+    LowSpecModeChanged(String),
     BotUserChanged(String),
     BotPasswordChanged(String),
     VerifyBotPassword,
+    AiProviderChanged(String),
+    AiBaseUrlChanged(String),
+    AiModelChanged(String),
+    AiApiKeyChanged(String),
+    AiDirectOverwriteToggled(bool),
+    AiSystemPromptChanged(String),
+    FetchAiModels,
+    TestAiConnection,
     CheckAppUpdate,
     ApplyAppUpdate,
     OpenReleasesPage,
@@ -171,6 +182,10 @@ pub fn view_settings_modal<'a>(
     cfg: &'a AppSettingsConfig,
     bot_verifying: bool,
     bot_status: Option<&'a (bool, String)>,
+    ai_testing: bool,
+    ai_status: Option<&'a (bool, String)>,
+    ai_fetching_models: bool,
+    ai_models: &'a [AiModelOption],
     checking_app_update: bool,
     applying_app_update: bool,
     update_result: Option<&'a Result<ReleaseCheckResult, String>>,
@@ -231,6 +246,23 @@ pub fn view_settings_modal<'a>(
             row![
                 Icon::Sparkles.view(
                     15.0,
+                    if tab == SettingsTab::Ai { p_fade.accent } else { p_fade.text_secondary }
+                ),
+                text(ss::TAB_AI)
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_CONTROL),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .width(iced::FillPortion(1))
+        .padding([8, 14])
+        .on_press(SettingsMsg::SwitchTab(SettingsTab::Ai))
+        .style(theme::pill_tab_btn(p_fade, tab == SettingsTab::Ai)),
+        button(
+            row![
+                Icon::Book.view(
+                    15.0,
                     if tab == SettingsTab::Credits { p_fade.accent } else { p_fade.text_secondary }
                 ),
                 text(ss::TAB_CREDITS)
@@ -245,11 +277,11 @@ pub fn view_settings_modal<'a>(
         .on_press(SettingsMsg::SwitchTab(SettingsTab::Credits))
         .style(theme::pill_tab_btn(p_fade, tab == SettingsTab::Credits)),
     ]
-    .width(Length::Fixed(490.0))
+    .width(Length::Fixed(600.0))
     .align_y(Alignment::Center);
 
-    let tabs = container(sliding_pill_bar(p_fade, 3, tab_pill_pos, 7.0, tabs_row))
-        .width(Length::Fixed(490.0))
+    let tabs = container(sliding_pill_bar(p_fade, 4, tab_pill_pos, 7.0, tabs_row))
+        .width(Length::Fixed(600.0))
         .height(Length::Fixed(38.0));
 
     let body: Element<'a, SettingsMsg> = match tab {
@@ -269,6 +301,17 @@ pub fn view_settings_modal<'a>(
             cfg,
             bot_verifying,
             bot_status,
+            spinner_angle,
+            reduced,
+            pulse_alpha,
+        ),
+        SettingsTab::Ai => view_ai_tab(
+            p_fade,
+            cfg,
+            ai_testing,
+            ai_status,
+            ai_fetching_models,
+            ai_models,
             spinner_angle,
             reduced,
             pulse_alpha,
@@ -482,6 +525,42 @@ fn view_system_tab<'a>(
             .align_y(Alignment::Center)
             .into(),
         ),
+        {
+            let (_, cpus, ram_mb) = ether_core::settings::detect_low_spec_hardware();
+            let ram_gb = format!("{}", ((ram_mb as f32) / 1024.0).round() as u64);
+            let cs = cpus.to_string();
+            let desc = strings::fmt(ss::ROW_LOW_SPEC_DESC, &[("cpus", &cs), ("ram", &ram_gb)]);
+            let opts = vec![
+                ss::OPT_LOW_SPEC_AUTO.to_string(),
+                ss::OPT_LOW_SPEC_ON.to_string(),
+                ss::OPT_LOW_SPEC_OFF.to_string(),
+            ];
+            let selected = match cfg.low_spec_mode {
+                None => ss::OPT_LOW_SPEC_AUTO,
+                Some(true) => ss::OPT_LOW_SPEC_ON,
+                Some(false) => ss::OPT_LOW_SPEC_OFF,
+            }
+            .to_string();
+            row![
+                column![
+                    text(ss::ROW_LOW_SPEC_TITLE)
+                        .font(theme::FONT_SEMIBOLD)
+                        .size(theme::TEXT_CONTROL)
+                        .color(p.text_primary),
+                    text(desc)
+                        .size(theme::TEXT_META)
+                        .color(p.text_secondary),
+                ]
+                .spacing(3)
+                .width(Fill),
+                pick_list(opts, Some(selected), SettingsMsg::LowSpecModeChanged)
+                    .width(Length::Fixed(215.0))
+                    .text_size(theme::TEXT_CONTROL)
+                    .style(theme::pick_list_style(p)),
+            ]
+            .spacing(16)
+            .align_y(Alignment::Center)
+        },
         setting_row(
             p,
             ss::ROW_DISCORD_TITLE,
@@ -509,7 +588,7 @@ fn view_system_tab<'a>(
             ss::ROW_ONBOARDING_DESC,
             button(
                 row![
-                    Icon::Sparkles.view(15.0, p.accent),
+                    Icon::Refresh.view(15.0, p.accent),
                     text(ss::BTN_OPEN_ONBOARDING)
                         .font(theme::FONT_MEDIUM)
                         .size(theme::TEXT_CONTROL),
@@ -638,7 +717,7 @@ fn view_updater_section<'a>(
                     );
                 } else {
                     let latest = if info.latest_tag.is_empty() {
-                        "v1.0.0"
+                        "v1.0.1"
                     } else {
                         &info.latest_tag
                     };
@@ -789,6 +868,215 @@ fn view_bot_tab<'a>(
     );
 
     if let Some((ok, msg)) = bot_status {
+        let (bg, col_c, icon) = if *ok {
+            (p.success_soft, p.success, Icon::Check)
+        } else {
+            (p.danger_soft, p.danger, Icon::Alert)
+        };
+        col = col.push(
+            container(
+                row![
+                    icon.view(14.0, col_c),
+                    text(msg.as_str()).size(12).color(col_c),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([9, 12])
+            .width(Fill)
+            .style(theme::pill_badge_style(bg, col_c, col_c)),
+        );
+    }
+
+    col.into()
+}
+
+fn view_ai_tab<'a>(
+    p: Palette,
+    cfg: &'a AppSettingsConfig,
+    ai_testing: bool,
+    ai_status: Option<&'a (bool, String)>,
+    ai_fetching_models: bool,
+    ai_models: &'a [AiModelOption],
+    spinner_angle: f32,
+    reduced: bool,
+    pulse_alpha: f32,
+) -> Element<'a, SettingsMsg> {
+    let preset_labels: Vec<String> = AI_PRESETS.iter().map(|pr| pr.label.to_string()).collect();
+    let selected_label = find_preset_by_id(&cfg.ai_provider).label.to_string();
+
+    let mut col = column![
+        text(ss::AI_INTRO)
+            .size(theme::TEXT_CONTROL)
+            .color(p.text_secondary),
+        container(
+            row![
+                Icon::Alert.view(14.0, p.warning),
+                text(ether_core::strings::core_ai::ACCURACY_WARNING)
+                    .size(theme::TEXT_META)
+                    .color(p.warning),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 12])
+        .width(Fill)
+        .style(theme::pill_badge_style(p.warning_soft, p.warning, p.warning)),
+        column![
+            text(ss::AI_PROVIDER_LABEL)
+                .font(theme::FONT_MEDIUM)
+                .size(theme::TEXT_META)
+                .color(p.text_secondary),
+            pick_list(preset_labels, Some(selected_label), SettingsMsg::AiProviderChanged)
+                .padding([8, 12])
+                .width(Fill)
+                .text_size(theme::TEXT_BODY)
+                .style(theme::pick_list_style(p)),
+        ]
+        .spacing(6),
+        row![
+            column![
+                text(ss::AI_BASE_URL_LABEL)
+                    .font(theme::FONT_MEDIUM)
+                    .size(theme::TEXT_META)
+                    .color(p.text_secondary),
+                text_input(ss::AI_BASE_URL_PLACEHOLDER, &cfg.ai_base_url)
+                    .on_input(SettingsMsg::AiBaseUrlChanged)
+                    .padding([9, 12])
+                    .size(theme::TEXT_BODY)
+                    .style(theme::input_style(p)),
+            ]
+            .spacing(6)
+            .width(iced::FillPortion(3)),
+            column![
+                row![
+                    text(ss::AI_MODEL_LABEL)
+                        .font(theme::FONT_MEDIUM)
+                        .size(theme::TEXT_META)
+                        .color(p.text_secondary),
+                    space::horizontal(),
+                    {
+                        let lbl = if ai_fetching_models {
+                            ss::AI_FETCHING_MODELS
+                        } else {
+                            ss::AI_BTN_FETCH_MODELS
+                        };
+                        let icon: Element<'a, SettingsMsg> = if ai_fetching_models {
+                            spinner(12.0, p.accent, spinner_angle, reduced, pulse_alpha)
+                        } else {
+                            Icon::Refresh.view(12.0, p.accent).into()
+                        };
+                        button(
+                            row![
+                                icon,
+                                text(lbl)
+                                    .font(theme::FONT_MEDIUM)
+                                    .size(theme::TEXT_META)
+                                    .color(p.accent),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([2, 7])
+                        .on_press_maybe((!ai_fetching_models).then_some(SettingsMsg::FetchAiModels))
+                        .style(theme::ghost_btn(p, false))
+                    },
+                ]
+                .align_y(Alignment::Center),
+                text_input(ss::AI_MODEL_PLACEHOLDER, &cfg.ai_model)
+                    .on_input(SettingsMsg::AiModelChanged)
+                    .padding([9, 12])
+                    .size(theme::TEXT_BODY)
+                    .style(theme::input_style(p)),
+                if ai_models.is_empty() {
+                    Element::from(space::vertical().height(0))
+                } else {
+                    let selected = ai_models.iter().find(|m| m.id == cfg.ai_model).cloned();
+                    pick_list(ai_models.to_vec(), selected, |opt| {
+                        SettingsMsg::AiModelChanged(opt.id)
+                    })
+                        .padding([7, 10])
+                        .width(Fill)
+                        .text_size(theme::TEXT_META)
+                        .style(theme::pick_list_style(p))
+                        .into()
+                },
+            ]
+            .spacing(6)
+            .width(iced::FillPortion(2)),
+        ]
+        .spacing(10),
+        column![
+            text(ss::AI_API_KEY_LABEL)
+                .font(theme::FONT_MEDIUM)
+                .size(theme::TEXT_META)
+                .color(p.text_secondary),
+            text_input(ss::AI_API_KEY_PLACEHOLDER, &cfg.ai_api_key)
+                .secure(true)
+                .on_input(SettingsMsg::AiApiKeyChanged)
+                .padding([9, 12])
+                .size(theme::TEXT_BODY)
+                .style(theme::input_style(p)),
+        ]
+        .spacing(6),
+        container(
+            column![
+                toggler(cfg.ai_direct_overwrite)
+                    .label(ss::AI_DIRECT_OVERWRITE_LABEL)
+                    .on_toggle(SettingsMsg::AiDirectOverwriteToggled)
+                    .size(18)
+                    .text_size(theme::TEXT_CONTROL)
+                    .style(theme::toggler_style(p)),
+                text(ss::AI_DIRECT_OVERWRITE_HINT)
+                    .size(theme::TEXT_META)
+                    .color(p.text_secondary),
+            ]
+            .spacing(5),
+        )
+        .padding([10, 13])
+        .width(Fill)
+        .style(theme::subpanel_style(p)),
+        column![
+            text(ss::AI_SYSTEM_PROMPT_LABEL)
+                .font(theme::FONT_MEDIUM)
+                .size(theme::TEXT_META)
+                .color(p.text_secondary),
+            text_input(ss::AI_SYSTEM_PROMPT_PLACEHOLDER, &cfg.ai_system_prompt)
+                .on_input(SettingsMsg::AiSystemPromptChanged)
+                .padding([9, 12])
+                .size(theme::TEXT_CONTROL)
+                .style(theme::input_style(p)),
+        ]
+        .spacing(6),
+    ]
+    .spacing(13);
+
+    let test_label = if ai_testing {
+        ss::AI_TESTING
+    } else {
+        ss::AI_BTN_TEST
+    };
+    let test_icon: Element<'a, SettingsMsg> = if ai_testing {
+        spinner(15.0, p.accent, spinner_angle, reduced, pulse_alpha)
+    } else {
+        Icon::Sparkles.view(15.0, p.text_primary).into()
+    };
+    let mut test_btn = button(
+        row![
+            test_icon,
+            text(test_label).font(theme::FONT_MEDIUM).size(theme::TEXT_CONTROL),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([9, 15])
+    .style(theme::subtle_btn(p));
+    if !ai_testing {
+        test_btn = test_btn.on_press(SettingsMsg::TestAiConnection);
+    }
+    col = col.push(row![test_btn, space::horizontal()].align_y(Alignment::Center));
+
+    if let Some((ok, msg)) = ai_status {
         let (bg, col_c, icon) = if *ok {
             (p.success_soft, p.success, Icon::Check)
         } else {

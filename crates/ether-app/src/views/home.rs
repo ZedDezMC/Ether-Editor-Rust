@@ -12,7 +12,7 @@ use ether_core::converter::GameWikiStats;
 use ether_core::history::RecentFileRecord;
 use ether_core::paths::format_bytes;
 use ether_core::project::StorageStats;
-use ether_core::strings::{self, common as sc, home as sh};
+use ether_core::strings::{self, common as sc, home as sh, tooltips as stip};
 
 use crate::anim::Spring;
 use crate::icons::Icon;
@@ -367,10 +367,15 @@ fn view_game_card<'a>(
             .spacing(6)
             .width(Fill);
 
-        let cancel_btn = button(Icon::Close.view(15.0, p.text_primary))
-            .padding([8, 10])
-            .on_press(HomeMsg::CancelDownloadGame(g.game_id.to_string()))
-            .style(theme::danger_btn(p));
+        let cancel_btn = theme::with_tooltip(
+            button(Icon::Close.view(15.0, p.text_primary))
+                .padding([8, 10])
+                .on_press(HomeMsg::CancelDownloadGame(g.game_id.to_string()))
+                .style(theme::danger_btn(p)),
+            stip::GAME_CANCEL_DOWNLOAD,
+            iced::widget::tooltip::Position::Top,
+            p,
+        );
 
         let inner = container(
             row![poster, info_col, cancel_btn]
@@ -386,52 +391,77 @@ fn view_game_card<'a>(
             .on_exit(HomeMsg::HoverGame(idx, false))
             .into()
     } else {
-        let btn_translate = button(Icon::Translate.view(
-            15.0,
-            if g.installed {
-                p.on_accent()
-            } else {
-                p.text_muted
-            },
-        ))
-        .padding([8, 10])
-        .on_press_maybe(
-            g.installed
-                .then_some(HomeMsg::OpenGameTranslate(g.game_id.to_string())),
-        )
-        .style(theme::primary_btn(p));
-
-        let mut right_actions = row![btn_translate]
-            .spacing(6)
-            .align_y(Alignment::Center);
-
-        if g.installed {
-            let btn_update = button(Icon::ArrowUp.view(
+        let btn_translate = theme::with_tooltip(
+            button(Icon::Translate.view(
                 15.0,
-                if g.has_update {
-                    p.warning
+                if g.installed {
+                    p.on_accent()
                 } else {
                     p.text_muted
                 },
             ))
             .padding([8, 10])
             .on_press_maybe(
-                g.has_update
-                    .then_some(HomeMsg::StartDownloadGame(g.game_id.to_string())),
+                g.installed
+                    .then_some(HomeMsg::OpenGameTranslate(g.game_id.to_string())),
             )
-            .style(theme::subtle_btn(p));
+            .style(theme::primary_btn(p)),
+            stip::GAME_OPEN_TRANSLATE,
+            iced::widget::tooltip::Position::Top,
+            p,
+        );
 
-            let btn_delete = button(Icon::Trash.view(15.0, p.danger))
+        let mut right_actions = row![btn_translate]
+            .spacing(6)
+            .align_y(Alignment::Center);
+
+        if g.installed {
+            let update_tip = if g.has_update {
+                stip::GAME_UPDATE
+            } else {
+                stip::GAME_UP_TO_DATE
+            };
+            let btn_update = theme::with_tooltip(
+                button(Icon::ArrowUp.view(
+                    15.0,
+                    if g.has_update {
+                        p.warning
+                    } else {
+                        p.text_muted
+                    },
+                ))
                 .padding([8, 10])
-                .on_press(HomeMsg::AskDeleteGame(g.game_id.to_string()))
-                .style(theme::ghost_btn(p, false));
+                .on_press_maybe(
+                    g.has_update
+                        .then_some(HomeMsg::StartDownloadGame(g.game_id.to_string())),
+                )
+                .style(theme::subtle_btn(p)),
+                update_tip,
+                iced::widget::tooltip::Position::Top,
+                p,
+            );
+
+            let btn_delete = theme::with_tooltip(
+                button(Icon::Trash.view(15.0, p.danger))
+                    .padding([8, 10])
+                    .on_press(HomeMsg::AskDeleteGame(g.game_id.to_string()))
+                    .style(theme::ghost_btn(p, false)),
+                stip::GAME_DELETE,
+                iced::widget::tooltip::Position::Top,
+                p,
+            );
 
             right_actions = right_actions.push(btn_update).push(btn_delete);
         } else {
-            let btn_download = button(Icon::Download.view(15.0, p.text_primary))
-                .padding([8, 10])
-                .on_press(HomeMsg::StartDownloadGame(g.game_id.to_string()))
-                .style(theme::subtle_btn(p));
+            let btn_download = theme::with_tooltip(
+                button(Icon::Download.view(15.0, p.text_primary))
+                    .padding([8, 10])
+                    .on_press(HomeMsg::StartDownloadGame(g.game_id.to_string()))
+                    .style(theme::subtle_btn(p)),
+                stip::GAME_DOWNLOAD,
+                iced::widget::tooltip::Position::Top,
+                p,
+            );
 
             right_actions = right_actions.push(btn_download);
         }
@@ -715,20 +745,30 @@ fn view_recent_and_storage_panel<'a>(
                     .padding([8, 10])
                     .on_press(HomeMsg::OpenRecentFile(rec.path.clone()))
                     .style(theme::ghost_btn(p, false)),
-                    button(Icon::Edit.view(15.0, p.text_secondary))
-                        .padding([7, 8])
-                        .on_press(HomeMsg::StartRenameFile(
-                            rec.path.clone(),
-                            rec.file_name.clone(),
-                        ))
-                        .style(theme::ghost_btn(p, false)),
-                    button(Icon::Trash.view(15.0, p.danger))
-                        .padding([7, 8])
-                        .on_press(HomeMsg::AskDeleteFile(
-                            rec.path.clone(),
-                            rec.file_name.clone(),
-                        ))
-                        .style(theme::ghost_btn(p, false)),
+                    theme::with_tooltip(
+                        button(Icon::Edit.view(15.0, p.text_secondary))
+                            .padding([7, 8])
+                            .on_press(HomeMsg::StartRenameFile(
+                                rec.path.clone(),
+                                rec.file_name.clone(),
+                            ))
+                            .style(theme::ghost_btn(p, false)),
+                        stip::FILE_RENAME,
+                        iced::widget::tooltip::Position::Top,
+                        p,
+                    ),
+                    theme::with_tooltip(
+                        button(Icon::Trash.view(15.0, p.danger))
+                            .padding([7, 8])
+                            .on_press(HomeMsg::AskDeleteFile(
+                                rec.path.clone(),
+                                rec.file_name.clone(),
+                            ))
+                            .style(theme::ghost_btn(p, false)),
+                        stip::FILE_DELETE,
+                        iced::widget::tooltip::Position::Top,
+                        p,
+                    ),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center);
@@ -838,7 +878,15 @@ fn view_calendar_panel<'a>(
 
     // Weekday headers (T2..CN)
     let mut dow_row = row![].spacing(5);
-    for lbl in ["T2", "T3", "T4", "T5", "T6", "T7", "CN"] {
+    for lbl in [
+        sh::CAL_DOW_MON,
+        sh::CAL_DOW_TUE,
+        sh::CAL_DOW_WED,
+        sh::CAL_DOW_THU,
+        sh::CAL_DOW_FRI,
+        sh::CAL_DOW_SAT,
+        sh::CAL_DOW_SUN,
+    ] {
         dow_row = dow_row.push(
             container(
                 text(lbl)

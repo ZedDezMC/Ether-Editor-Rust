@@ -8,6 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{read_text_strip_bom, write_text_atomic};
+use crate::strings;
 
 /// Exact `PascalCase` JSON schema matching `data/assistant_rules.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -585,7 +586,7 @@ impl AssistantRuleService {
     ) -> String {
         let tr = sample_line.trim();
         if tr.is_empty() {
-            return "Vui lòng nhập dòng mẫu thử nghiệm.".to_string();
+            return strings::core_rules::TEST_EMPTY_SAMPLE.to_string();
         }
         if rule.rule_type == "TemplateParam" {
             let mut tmpl = sample_template.unwrap_or("").trim().to_string();
@@ -600,15 +601,15 @@ impl AssistantRuleService {
             }
             if !rule.template_name.is_empty() && rule.template_name != "*" {
                 if tmpl.is_empty() {
-                    return format!(
-                        "⚠️ Cần kiểm tra theo bản mẫu \"{}\". Hãy nhập tên bản mẫu ở ô Bản mẫu.",
-                        rule.template_name
+                    return strings::fmt(
+                        strings::core_rules::TEST_NEED_TEMPLATE,
+                        &[("template", &rule.template_name)],
                     );
                 }
                 if !is_template_name_match(&tmpl, &rule.template_name) {
-                    return format!(
-                        "❌ Không khớp: Bản mẫu \"{tmpl}\" không khớp với cấu hình \"{}\"",
-                        rule.template_name
+                    return strings::fmt(
+                        strings::core_rules::TEST_TEMPLATE_MISMATCH,
+                        &[("found", &tmpl), ("expected", &rule.template_name)],
                     );
                 }
             }
@@ -616,24 +617,28 @@ impl AssistantRuleService {
                 .unwrap()
                 .captures(tr)
             else {
-                return "❌ Không khớp: Dòng không có cấu trúc tham số |tên_biến = giá_trị"
-                    .to_string();
+                return strings::core_rules::TEST_NOT_PARAM_LINE.to_string();
             };
             let key = caps["key"].trim();
             let val = caps["val"].trim();
             if !is_param_name_match(key, &rule.param_names) {
-                return format!(
-                    "❌ Không khớp: Tên biến \"{key}\" không nằm trong mẫu \"{}\"",
-                    rule.param_names
+                return strings::fmt(
+                    strings::core_rules::TEST_PARAM_MISMATCH,
+                    &[("key", key), ("expected", &rule.param_names)],
                 );
             }
-            let tmpl_disp = if tmpl.is_empty() { "(Bất kỳ)" } else { &tmpl };
-            format!(
-                "✓ Khớp thành công! (Bản mẫu: {tmpl_disp}, Biến: {key})\nNội dung trích xuất: \"{val}\""
+            let tmpl_disp = if tmpl.is_empty() {
+                strings::core_rules::TEST_ANY_TEMPLATE
+            } else {
+                &tmpl
+            };
+            strings::fmt(
+                strings::core_rules::TEST_PARAM_MATCHED,
+                &[("template", tmpl_disp), ("key", key), ("value", val)],
             )
         } else if rule.rule_type == "Regex" {
             if rule.pattern.trim().is_empty() {
-                return "❌ Vui lòng nhập biểu thức Regex".to_string();
+                return strings::core_rules::TEST_EMPTY_REGEX.to_string();
             }
             match Regex::new(&format!("(?i){}", rule.pattern)) {
                 Ok(rx) => match rx.captures(tr) {
@@ -643,14 +648,17 @@ impl AssistantRuleService {
                             .map(|m| m.as_str().trim())
                             .filter(|s| !s.is_empty())
                             .unwrap_or(tr);
-                        format!("✓ Khớp Regex thành công!\nNội dung trích xuất: \"{ext}\"")
+                        strings::fmt(strings::core_rules::TEST_REGEX_MATCHED, &[("value", ext)])
                     }
-                    None => "❌ Không khớp với biểu thức Regex".to_string(),
+                    None => strings::core_rules::TEST_REGEX_MISMATCH.to_string(),
                 },
-                Err(e) => format!("❌ Lỗi cú pháp Regex: {e}"),
+                Err(e) => {
+                    let es = e.to_string();
+                    strings::fmt(strings::core_rules::TEST_REGEX_ERROR, &[("err", &es)])
+                }
             }
         } else {
-            "✓ Quy tắc chung.".to_string()
+            strings::core_rules::TEST_GENERIC_RULE.to_string()
         }
     }
 }

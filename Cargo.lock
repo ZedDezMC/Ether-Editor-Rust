@@ -1293,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "ether-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chrono",
  "ether-core",
@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "ether-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",

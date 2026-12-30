@@ -90,6 +90,7 @@ pub struct Palette {
     pub text_muted: Color,
     pub accent: Color,
     pub accent_soft: Color,
+    pub on_accent_color: Color,
     pub success: Color,
     pub success_soft: Color,
     pub warning: Color,
@@ -120,6 +121,7 @@ impl Palette {
                 text_muted: hex(0x94, 0xa3, 0xb8),
                 accent: hex(0x38, 0xbd, 0xf8),
                 accent_soft: rgba(0x38, 0xbd, 0xf8, 0.14),
+                on_accent_color: hex(0x09, 0x0d, 0x14),
                 success: hex(0x10, 0xb9, 0x81),
                 success_soft: rgba(0x10, 0xb9, 0x81, 0.14),
                 warning: hex(0xf5, 0x9e, 0x0b),
@@ -144,17 +146,18 @@ impl Palette {
                 text_primary: hex(0x0f, 0x17, 0x2a),
                 text_secondary: hex(0x33, 0x41, 0x55),
                 text_muted: hex(0x47, 0x55, 0x69),
-                accent: hex(0x02, 0x84, 0xc7),
-                accent_soft: rgba(0x02, 0x84, 0xc7, 0.11),
-                success: hex(0x05, 0x96, 0x69),
-                success_soft: rgba(0x05, 0x96, 0x69, 0.11),
-                warning: hex(0xd9, 0x77, 0x06),
-                warning_soft: rgba(0xd9, 0x77, 0x06, 0.12),
-                danger: hex(0xdc, 0x26, 0x26),
-                danger_soft: rgba(0xdc, 0x26, 0x26, 0.11),
-                genshin: hex(0x02, 0x84, 0xc7),
-                hsr: hex(0x93, 0x33, 0xea),
-                zzz: hex(0xea, 0x58, 0x0c),
+                accent: hex(0x03, 0x69, 0xa1),
+                accent_soft: rgba(0x03, 0x69, 0xa1, 0.10),
+                on_accent_color: hex(0xff, 0xff, 0xff),
+                success: hex(0x04, 0x78, 0x57),
+                success_soft: rgba(0x04, 0x78, 0x57, 0.10),
+                warning: hex(0xb4, 0x53, 0x09),
+                warning_soft: rgba(0xb4, 0x53, 0x09, 0.11),
+                danger: hex(0xb9, 0x1c, 0x1c),
+                danger_soft: rgba(0xb9, 0x1c, 0x1c, 0.10),
+                genshin: hex(0x03, 0x69, 0xa1),
+                hsr: hex(0x7e, 0x22, 0xce),
+                zzz: hex(0xc2, 0x41, 0x0c),
                 backdrop: rgba(0x0f, 0x17, 0x2a, 0.42),
             },
         }
@@ -172,7 +175,7 @@ impl Palette {
     pub fn on_accent(&self) -> Color {
         Color {
             a: self.accent.a,
-            ..hex(0x09, 0x0d, 0x14)
+            ..self.on_accent_color
         }
     }
 
@@ -199,6 +202,7 @@ impl Palette {
             text_muted: lerp_color(a.text_muted, b.text_muted, t),
             accent: lerp_color(a.accent, b.accent, t),
             accent_soft: lerp_color(a.accent_soft, b.accent_soft, t),
+            on_accent_color: lerp_color(a.on_accent_color, b.on_accent_color, t),
             success: lerp_color(a.success, b.success, t),
             success_soft: lerp_color(a.success_soft, b.success_soft, t),
             warning: lerp_color(a.warning, b.warning, t),
@@ -233,6 +237,7 @@ impl Palette {
             text_muted: mul(self.text_muted),
             accent: mul(self.accent),
             accent_soft: mul(self.accent_soft),
+            on_accent_color: mul(self.on_accent_color),
             success: mul(self.success),
             success_soft: mul(self.success_soft),
             warning: mul(self.warning),
@@ -311,11 +316,6 @@ pub fn chrome_bar_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.bg_chrome.into()),
         text_color: Some(p.text_primary),
-        border: Border {
-            color: p.border,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
         ..Default::default()
     }
 }
@@ -324,11 +324,6 @@ pub fn rail_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.bg_chrome.into()),
         text_color: Some(p.text_secondary),
-        border: Border {
-            color: p.border,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
         ..Default::default()
     }
 }
@@ -421,12 +416,52 @@ pub fn pill_badge_style(bg: Color, border_col: Color, fg: Color) -> impl Fn(&The
         background: Some(bg.into()),
         text_color: Some(fg),
         border: Border {
-            color: border_col,
+            color: Color {
+                a: border_col.a * 0.28,
+                ..border_col
+            },
             width: 1.0,
-            radius: 999.0.into(),
+            radius: 6.0.into(),
         },
         ..Default::default()
     }
+}
+
+pub fn with_tooltip<'a, M: 'a>(
+    content: impl Into<iced::Element<'a, M>>,
+    tip: impl Into<String>,
+    pos: iced::widget::tooltip::Position,
+    p: Palette,
+) -> iced::Element<'a, M> {
+    iced::widget::tooltip(
+        content,
+        container(
+            iced::widget::text(tip.into())
+                .font(FONT_MEDIUM)
+                .size(TEXT_META)
+                .color(p.text_primary),
+        )
+        .padding([5, 9])
+        .style(move |_| container::Style {
+            background: Some(p.bg_elevated.into()),
+            text_color: Some(p.text_primary),
+            border: Border {
+                color: p.border_strong,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow {
+                color: rgba(0, 0, 0, 0.24),
+                offset: Vector::new(0.0, 4.0),
+                blur_radius: 12.0,
+            },
+            ..Default::default()
+        }),
+        pos,
+    )
+    .delay(std::time::Duration::from_millis(380))
+    .gap(6.0)
+    .into()
 }
 
 pub fn divider_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
@@ -690,7 +725,7 @@ pub fn calendar_day_btn(
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let (bg, border_c, fg) = if is_selected {
-            (p.accent, p.accent, hex(0x09, 0x0d, 0x14))
+            (p.accent, p.accent, p.on_accent())
         } else if is_today {
             let b = match status {
                 button::Status::Hovered => p.bg_hover,

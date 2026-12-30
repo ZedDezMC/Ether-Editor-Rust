@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod assistant;
 pub mod calendar;
 pub mod converter;
@@ -9,6 +10,7 @@ pub mod fandom_api;
 pub mod glossary;
 pub mod guides;
 pub mod history;
+pub mod lint;
 pub mod logger;
 pub mod logic;
 pub mod paths;

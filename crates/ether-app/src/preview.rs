@@ -190,6 +190,8 @@ pub fn build_fandom_preview_html(
         _ => "Honkai: Star Rail Wiki VI",
     };
 
+    let preview_meta = strings::fmt(st::PREVIEW_META_WEBVIEW, &[("game", game_label)]);
+
     let light_css = if theme == AppTheme::Light {
         r#"
         body { background-color: #ffffff !important; color: #0f172a !important; }
@@ -301,7 +303,7 @@ pre, code {{ background: #0f1219; color: #f472b6; padding: 2px 5px; border-radiu
 <body>
 <div class="preview-header">
   <div class="preview-title">{safe_title}</div>
-  <div class="preview-meta">{game_label} · Xem trước Fandom (WebView2)</div>
+  <div class="preview-meta">{preview_meta}</div>
 </div>
 <div class="mw-parser-output">
 {parsed_body_html}

@@ -284,6 +284,92 @@ impl FandomApiService {
         None
     }
 
+    pub async fn fetch_wiki_en_vi_langlink(&self, game: &str, title: &str) -> Option<String> {
+        let title_trimmed = title.trim();
+        if title_trimmed.is_empty() {
+            return None;
+        }
+        let subdomain = get_subdomain(game);
+        let host = format!("{subdomain}.fandom.com");
+        let enc_title = urlencoding::encode(title_trimmed);
+        let api_qs = format!(
+            "action=query&prop=langlinks&lllang=vi&titles={enc_title}&format=json"
+        );
+
+        let u1 = format!("https://{host}/api.php?{api_qs}");
+        if let Ok(resp) = self.apply_common_headers(self.client.get(&u1)).send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if let Some(vi) = extract_vi_langlink_from_mediawiki_json(&body) {
+                        return Some(vi);
+                    }
+                }
+            }
+        }
+
+        let u2 = format!("{VERCEL_PROXY_URL}/api.php?{api_qs}");
+        if let Ok(resp) = self
+            .apply_common_headers(self.client.get(&u2).header("x-target-host", &host))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    return extract_vi_langlink_from_mediawiki_json(&body);
+                }
+            }
+        }
+
+        None
+    }
+
+    pub async fn fetch_wiki_vi_content(&self, game: &str, title: &str) -> Option<String> {
+        let title_trimmed = title.trim();
+        if title_trimmed.is_empty() {
+            return None;
+        }
+        let subdomain = get_subdomain(game);
+        let host = format!("{subdomain}.fandom.com");
+        let enc_title = urlencoding::encode(title_trimmed);
+
+        // Tier 1: Proxy raw
+        let u1 = format!("{VERCEL_PROXY_URL}/vi/index.php?title={enc_title}&action=raw");
+        if let Ok(resp) = self
+            .apply_common_headers(self.client.get(&u1).header("x-target-host", &host))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    if !text.trim().is_empty() && !text.contains("<!DOCTYPE html>") {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+
+        // Tier 2: Proxy API
+        let api_qs = format!(
+            "action=query&prop=revisions&titles={enc_title}&rvslots=*&rvprop=content&format=json"
+        );
+        let u2 = format!("{VERCEL_PROXY_URL}/vi/api.php?{api_qs}");
+        if let Ok(resp) = self
+            .apply_common_headers(self.client.get(&u2).header("x-target-host", &host))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if let Some(wt) = extract_wikitext_from_mediawiki_json(&body) {
+                        return Some(wt);
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
     pub async fn check_wiki_vi_page_exists(&self, game: &str, title: &str) -> WikiPageCheckResult {
         let mut res = WikiPageCheckResult::default();
         let trimmed = title.trim();
@@ -814,6 +900,54 @@ pub fn extract_wikitext_from_mediawiki_json(json: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Extracts the Vietnamese `langlinks` target (`lllang=vi`) from a MediaWiki query JSON payload.
+pub fn extract_vi_langlink_from_mediawiki_json(json: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(json).ok()?;
+    let pages = val.pointer("/query/pages")?.as_object()?;
+    for (id, page) in pages {
+        if id == "-1" || page.get("missing").is_some() {
+            continue;
+        }
+        if let Some(links) = page.get("langlinks").and_then(|v| v.as_array()) {
+            for link in links {
+                let lang = link.get("lang").and_then(|v| v.as_str()).unwrap_or("");
+                if lang.eq_ignore_ascii_case("vi") {
+                    if let Some(title) = link.get("*").and_then(|v| v.as_str()) {
+                        let trimmed = title.trim();
+                        if !trimmed.is_empty() {
+                            return Some(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Collects candidate Vietnamese article titles in priority order, deduplicating case-insensitively.
+pub fn collect_vi_title_candidates(
+    user_title_vi: Option<&str>,
+    langlink_vi: Option<&str>,
+    other_langs_vi: Option<&str>,
+    db_or_glossary_vi: Option<&str>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in [user_title_vi, langlink_vi, other_langs_vi, db_or_glossary_vi]
+        .into_iter()
+        .flatten()
+    {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
 }
 
 pub fn extract_and_merge_cookies(

@@ -3,7 +3,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Length};
 
-use ether_core::strings::{self, palette as sp};
+use ether_core::strings::{self, common as sc, palette as sp};
 
 use crate::anim::ModalAnim;
 use crate::icons::Icon;
@@ -33,7 +33,7 @@ impl PaletteCategory {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "Tất cả",
+            Self::All => sc::ALL,
             Self::FileTab => CAT_FILE_TAB,
             Self::EditFandom => CAT_EDIT_FANDOM,
             Self::ViewNav => CAT_VIEW_NAV,
@@ -68,6 +68,7 @@ pub enum CommandId {
     SaveActiveTabAs,
     FetchWikiEn,
     OpenPublishModal,
+    RunQaLint,
     OpenQueueModal,
     ToggleFindBar,
     PreviewModeEditor,
@@ -99,10 +100,10 @@ pub struct CommandItem {
     pub icon: Icon,
 }
 
-const CAT_FILE_TAB: &str = "Tệp & Tab";
-const CAT_EDIT_FANDOM: &str = "Biên tập & Fandom";
-const CAT_VIEW_NAV: &str = "Hiển thị & Điều hướng";
-const CAT_DATA_SYS: &str = "Dữ liệu & Hệ thống";
+const CAT_FILE_TAB: &str = sp::CAT_FILE_TAB;
+const CAT_EDIT_FANDOM: &str = sp::CAT_EDIT_FANDOM;
+const CAT_VIEW_NAV: &str = sp::CAT_VIEW_NAV;
+const CAT_DATA_SYS: &str = sp::CAT_DATA_SYS;
 
 pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
@@ -126,7 +127,7 @@ pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: CommandId::OpenProjectFile,
         scope: CommandScope::Global,
-        label: "Mở tệp dự án...",
+        label: sp::CMD_OPEN_PROJECT_FILE,
         category: CAT_FILE_TAB,
         keywords: "open file json wikitext mo tep du an",
         shortcut: "Ctrl+O",
@@ -234,7 +235,7 @@ pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: CommandId::SaveActiveTabAs,
         scope: CommandScope::Translate,
-        label: "Lưu như...",
+        label: sp::CMD_SAVE_ACTIVE_TAB_AS,
         category: CAT_FILE_TAB,
         keywords: "save as luu nhu tep moi json",
         shortcut: "Ctrl+Shift+S",
@@ -257,6 +258,15 @@ pub const ALL_COMMANDS: &[CommandItem] = &[
         keywords: "publish upload dang bai xuat ban wiki vi bot",
         shortcut: "Ctrl+Shift+U",
         icon: Icon::Upload,
+    },
+    CommandItem {
+        id: CommandId::RunQaLint,
+        scope: CommandScope::Translate,
+        label: sp::CMD_RUN_QA_LINT,
+        category: CAT_EDIT_FANDOM,
+        keywords: "qa lint check kiem tra loi wikitext",
+        shortcut: "",
+        icon: Icon::Alert,
     },
     CommandItem {
         id: CommandId::OpenQueueModal,
@@ -324,7 +334,7 @@ pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: CommandId::ToggleFocusMode,
         scope: CommandScope::Translate,
-        label: "Chế độ tập trung",
+        label: sp::CMD_TOGGLE_FOCUS_MODE,
         category: CAT_VIEW_NAV,
         keywords: "focus mode fullscreen zen tap trung an thanh cong cu f11",
         shortcut: "F11",
@@ -360,7 +370,7 @@ pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: CommandId::OpenLogFile,
         scope: CommandScope::Global,
-        label: "Mở nhật ký ứng dụng",
+        label: sp::CMD_OPEN_LOG_FILE,
         category: CAT_DATA_SYS,
         keywords: "log nhat ky debug loi file",
         shortcut: "",
@@ -369,7 +379,7 @@ pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: CommandId::OpenAppFolder,
         scope: CommandScope::Global,
-        label: "Mở thư mục ứng dụng",
+        label: sp::CMD_OPEN_APP_FOLDER,
         category: CAT_DATA_SYS,
         keywords: "folder directory explorer thu muc du an",
         shortcut: "",
@@ -414,7 +424,7 @@ pub const ALL_COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: CommandId::ExitApp,
         scope: CommandScope::Global,
-        label: "Thoát ứng dụng",
+        label: sp::CMD_EXIT_APP,
         category: CAT_DATA_SYS,
         keywords: "exit quit close thoat dong ung dung",
         shortcut: "Alt+F4",

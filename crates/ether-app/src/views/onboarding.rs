@@ -350,20 +350,9 @@ fn view_splash_hero<'a>(props: &OnboardingViewProps<'a>) -> Element<'a, Onboardi
     .style(move |_| container::Style {
         background: Some(p1.bg_surface.into()),
         border: iced::Border {
-            color: Color {
-                a: 0.45 * p1.accent.a,
-                ..p1.accent
-            },
-            width: 1.5,
-            radius: 24.0.into(),
-        },
-        shadow: iced::Shadow {
-            color: Color {
-                a: 0.22 * p1.accent.a,
-                ..p1.accent
-            },
-            offset: iced::Vector::new(0.0, 10.0),
-            blur_radius: 32.0,
+            color: p1.border_strong,
+            width: 1.0,
+            radius: 20.0.into(),
         },
         ..Default::default()
     });
@@ -630,7 +619,7 @@ fn view_stage_appearance<'a>(
         row![
             text("3").font(theme::FONT_CODE).size(12).color(p.text_muted),
             text("|faction = ").font(theme::FONT_CODE).size(12.5).color(p.text_secondary),
-            text("[[Thợ Săn Stellaron]]")
+            text(so::STAGE_DEMO_FACTION)
                 .font(theme::FONT_CODE)
                 .size(12.5)
                 .color(p.accent),
@@ -644,7 +633,7 @@ fn view_stage_appearance<'a>(
         space::vertical().height(Length::Fixed(4.0)),
         row![
             text("5").font(theme::FONT_CODE).size(12).color(p.text_muted),
-            text("'''Kafka''' là nhân vật chơi được")
+            text(so::STAGE_DEMO_PROSE_1)
                 .font(theme::FONT_CODE)
                 .size(12.5)
                 .color(p.text_primary),
@@ -652,7 +641,7 @@ fn view_stage_appearance<'a>(
         .spacing(12),
         row![
             text("6").font(theme::FONT_CODE).size(12).color(p.text_muted),
-            text("trong ''[[Honkai: Star Rail]]''.")
+            text(so::STAGE_DEMO_PROSE_2)
                 .font(theme::FONT_CODE)
                 .size(12.5)
                 .color(p.success),

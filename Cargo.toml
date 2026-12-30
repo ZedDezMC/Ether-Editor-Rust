@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "MIT"
 
@@ -14,7 +14,7 @@ license = "MIT"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = "1"
-iced = { version = "0.14", features = ["tokio", "canvas", "image", "svg", "sipper", "advanced", "markdown"] }
+iced = { version = "0.14", features = ["tokio", "canvas", "image", "svg", "sipper", "advanced", "markdown", "tiny-skia"] }
 md-5 = "0.10"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "json"] }
